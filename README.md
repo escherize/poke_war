@@ -3,7 +3,7 @@
 A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/battle-draw](https://neal.fun/battle-draw/), written in **[Blood](https://github.com/anomalyco/blood) + raylib 5.5** and compiled to both **native macOS** and **WebAssembly** (Blood LLVM IR → Emscripten + `libraylib.a`).
 
 ## Features
-- **32 Iconic Kanto Pokémon (FireRed)** across 4 tabs (**Starters**, **Kanto**, **Special**, **Legend**) using authentic Pokémon FireRed sprites.
+- **56 Iconic Kanto & Baby Pokémon (FireRed / Gen III)** across 7 tabs (**Starters**, **Route 1**, **Early**, **Babies**, **Kanto**, **Special**, **Legend**) using authentic GBA sprites.
 - **XP-Driven FireRed Moves**: Every Pokémon gains XP in combat, levels up (earning veteran star badges & stat boosts), and occasionally unleashes stronger FireRed attacks as its XP grows (`Scratch → Ember → Flamethrower → Fire Blast`, `Quick Attack → Thunder Shock → Thunderbolt → Thunder`, `Vine Whip → Razor Leaf → Solar Beam`, `Ditto Transform`, `Mew Metronome`, `Electrode Explosion`, and more).
 - **Authentic Gen-III 17-Type Element Chart**: Full dual-type effectiveness (`0x` Immune, `0.25x`, `0.5x`, `1x`, `2x`, `4x`), `1.5x` STAB, status effects (Burn, Freeze, Paralyze, Poison), and an interactive in-game `2×` Type Chart viewer (`T`).
 - **Interactive FireRed Terrain & Emergent Reactions**:
@@ -27,10 +27,11 @@ A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/batt
 | **Left-click / drag** | Paint Pokémon or terrain |
 | **Right-click / drag** (or `E`) | Erase |
 | **Scroll wheel** (or `[` / `]`) | Resize brush (`Alt + Scroll` to zoom) |
-| **Space** | Play / Pause (or Start Team Battle) |
+| **Tap Space** | Play / Pause (or Start Team Battle) |
+| **Hold Space + Move** | Pan camera smoothly across the `3072×1920` battlefield |
 | **Z** (or `Z` button) | Toggle Tactical Satellite Zoom (`100% ↔ 48%`) |
 | **H** | Unleash **+1,000 Pokémon Swarm Surge** |
-| **WASD / Arrows / Middle-drag** | Pan camera across the `3072×1920` battlefield (`0` resets view) |
+| **WASD / Arrows / Middle-drag** | Pan camera (`0` resets view) |
 | **C** | Clear battlefield |
 | **T** | Open / close Gen-III Type Chart |
 | **M** | Mute / unmute audio |

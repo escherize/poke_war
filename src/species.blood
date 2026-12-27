@@ -1,17 +1,20 @@
 namespace poke_war.species
 
-// 32 Iconic Pokemon FireRed Species across 4 Tabs (8 per tab),
-// each with 4 authentic Gen-III FireRed XP-gated moves.
+// 56 Iconic Pokemon FireRed & Gen-III Baby Species across 7 Pokemon Tabs (8 per tab),
+// each with 4 authentic Gen-III XP-gated moves.
 
-pub const MAX_SPECIES: i32 = 32
+pub const MAX_SPECIES: i32 = 56
 pub const MOVES_PER_SPECIES: i32 = 4
 
 pub const TAB_STARTERS: i32 = 0
-pub const TAB_KANTO: i32 = 1
-pub const TAB_SPECIAL: i32 = 2
-pub const TAB_LEGEND: i32 = 3
-pub const TAB_TERRAIN: i32 = 4
-pub const TAB_COUNT: i32 = 5
+pub const TAB_ROUTE1: i32 = 1
+pub const TAB_EARLY: i32 = 2
+pub const TAB_BABIES: i32 = 3
+pub const TAB_KANTO: i32 = 4
+pub const TAB_SPECIAL: i32 = 5
+pub const TAB_LEGEND: i32 = 6
+pub const TAB_TERRAIN: i32 = 7
+pub const TAB_COUNT: i32 = 8
 
 pub const MOVE_STYLE_MELEE: i32 = 0
 pub const MOVE_STYLE_PROJECTILE: i32 = 1
@@ -136,7 +139,7 @@ pub fn build_species_defs() -> Vec<SpeciesDef> {
     let T_DRK = poke_war.types.TYPE_DARK
     let T_STL = poke_war.types.TYPE_STEEL
 
-    let defs = Vec.with_capacity<SpeciesDef>(32)
+    let defs = Vec.with_capacity<SpeciesDef>(MAX_SPECIES.to_u64())
 
     // ==================== TAB 1: STARTERS ====================
     defs.push(sp(4, "Charmander", TAB_STARTERS, T_FIR, T_NONE, 88.0, 17.0, 11.0, 86.0, 15.0, 0.9, 1.0, false, false, false, true, 240, 120, 48,
@@ -338,6 +341,156 @@ pub fn build_species_defs() -> Vec<SpeciesDef> {
         move mv("Explosion", T_NOR, MOVE_STYLE_EXPLOSION, 135.0, 64.0, 1.50, 340.0, 152.0, 520.0, STATUS_NONE, 0.0, 1, 160)
     ))
 
+    // ==================== TAB 2: ROUTE 1 (EARLY KANTO) ====================
+    defs.push(sp(16, "Pidgey", TAB_ROUTE1, T_NOR, T_FLY, 78.0, 14.0, 11.0, 106.0, 14.0, 0.75, 0.96, true, false, false, true, 188, 154, 108,
+        move mv("Tackle", T_NOR, MOVE_STYLE_MELEE, 12.0, 32.0, 0.70, 230.0, 13.0, 90.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Gust", T_FLY, MOVE_STYLE_PROJECTILE, 17.0, 165.0, 0.96, 340.0, 12.0, 125.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Quick Attack", T_NOR, MOVE_STYLE_DASH, 22.0, 82.0, 0.80, 410.0, 15.0, 135.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Whirlwind", T_FLY, MOVE_STYLE_AOE_RING, 34.0, 125.0, 1.85, 280.0, 86.0, 260.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(19, "Rattata", TAB_ROUTE1, T_NOR, T_NONE, 74.0, 16.0, 10.0, 114.0, 14.0, 0.70, 0.96, false, false, false, true, 164, 116, 186,
+        move mv("Tackle", T_NOR, MOVE_STYLE_MELEE, 13.0, 32.0, 0.66, 230.0, 13.0, 90.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Quick Attack", T_NOR, MOVE_STYLE_DASH, 18.0, 74.0, 0.68, 410.0, 14.0, 115.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Bite", T_DRK, MOVE_STYLE_MELEE, 24.0, 38.0, 0.82, 260.0, 16.0, 135.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Hyper Fang", T_NOR, MOVE_STYLE_DASH, 42.0, 92.0, 1.55, 450.0, 20.0, 220.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(10, "Caterpie", TAB_ROUTE1, T_BUG, T_NONE, 72.0, 12.0, 10.0, 84.0, 13.0, 0.65, 0.94, false, false, false, true, 116, 188, 78,
+        move mv("Tackle", T_NOR, MOVE_STYLE_MELEE, 11.0, 30.0, 0.72, 200.0, 12.0, 80.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("String Shot", T_BUG, MOVE_STYLE_PROJECTILE, 14.0, 155.0, 1.00, 320.0, 10.0, 65.0, STATUS_PARALYZE, 0.30, 1, 25),
+        move mv("Bug Bite", T_BUG, MOVE_STYLE_MELEE, 22.0, 36.0, 0.85, 250.0, 15.0, 110.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Silver Wind", T_BUG, MOVE_STYLE_SPREAD, 32.0, 195.0, 1.70, 370.0, 12.0, 130.0, STATUS_NONE, 0.0, 4, 160)
+    ))
+    defs.push(sp(13, "Weedle", TAB_ROUTE1, T_BUG, T_PSN, 70.0, 14.0, 10.0, 92.0, 13.0, 0.65, 0.94, false, false, false, true, 198, 156, 78,
+        move mv("Poison Sting", T_PSN, MOVE_STYLE_PROJECTILE, 13.0, 140.0, 0.78, 350.0, 8.0, 60.0, STATUS_POISON, 0.30, 1, 0),
+        move mv("String Shot", T_BUG, MOVE_STYLE_PROJECTILE, 15.0, 155.0, 0.98, 330.0, 9.0, 65.0, STATUS_PARALYZE, 0.25, 1, 25),
+        move mv("Twineedle", T_BUG, MOVE_STYLE_SPREAD, 20.0, 165.0, 1.05, 390.0, 9.0, 80.0, STATUS_POISON, 0.40, 2, 75),
+        move mv("Sludge Bomb", T_PSN, MOVE_STYLE_PROJECTILE, 36.0, 200.0, 1.85, 320.0, 20.0, 145.0, STATUS_POISON, 0.55, 1, 160)
+    ))
+    defs.push(sp(21, "Spearow", TAB_ROUTE1, T_NOR, T_FLY, 80.0, 18.0, 10.0, 114.0, 14.0, 0.75, 0.96, true, false, false, true, 186, 116, 86,
+        move mv("Peck", T_FLY, MOVE_STYLE_MELEE, 14.0, 34.0, 0.66, 260.0, 13.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Fury Attack", T_NOR, MOVE_STYLE_SPREAD, 18.0, 155.0, 1.05, 380.0, 9.0, 80.0, STATUS_NONE, 0.0, 3, 25),
+        move mv("Aerial Ace", T_FLY, MOVE_STYLE_DASH, 26.0, 98.0, 0.95, 450.0, 16.0, 150.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Drill Peck", T_FLY, MOVE_STYLE_DASH, 42.0, 120.0, 1.65, 480.0, 20.0, 225.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(23, "Ekans", TAB_ROUTE1, T_PSN, T_NONE, 84.0, 17.0, 12.0, 90.0, 15.0, 0.85, 0.98, false, false, false, true, 158, 92, 168,
+        move mv("Wrap", T_NOR, MOVE_STYLE_MELEE, 13.0, 36.0, 0.74, 220.0, 14.0, 85.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Poison Sting", T_PSN, MOVE_STYLE_PROJECTILE, 17.0, 160.0, 0.95, 360.0, 9.0, 75.0, STATUS_POISON, 0.35, 1, 25),
+        move mv("Acid", T_PSN, MOVE_STYLE_SPREAD, 23.0, 185.0, 1.32, 330.0, 12.0, 95.0, STATUS_POISON, 0.35, 3, 75),
+        move mv("Sludge Bomb", T_PSN, MOVE_STYLE_PROJECTILE, 40.0, 210.0, 1.80, 320.0, 22.0, 155.0, STATUS_POISON, 0.55, 1, 160)
+    ))
+    defs.push(sp(27, "Sandshrew", TAB_ROUTE1, T_GRD, T_NONE, 96.0, 19.0, 19.0, 78.0, 15.0, 1.15, 0.96, false, false, false, true, 222, 190, 96,
+        move mv("Scratch", T_NOR, MOVE_STYLE_MELEE, 14.0, 34.0, 0.72, 230.0, 14.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Sand Tomb", T_GRD, MOVE_STYLE_PROJECTILE, 19.0, 160.0, 1.10, 310.0, 13.0, 120.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Slash", T_NOR, MOVE_STYLE_DASH, 28.0, 82.0, 1.10, 400.0, 18.0, 170.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Earthquake", T_GRD, MOVE_STYLE_AOE_RING, 46.0, 135.0, 2.25, 260.0, 102.0, 260.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(32, "Nidoran M", TAB_ROUTE1, T_PSN, T_NONE, 88.0, 17.0, 13.0, 92.0, 14.0, 0.90, 0.96, false, false, false, true, 176, 108, 186,
+        move mv("Peck", T_FLY, MOVE_STYLE_MELEE, 14.0, 34.0, 0.72, 240.0, 14.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Poison Sting", T_PSN, MOVE_STYLE_PROJECTILE, 17.0, 165.0, 0.96, 360.0, 9.0, 75.0, STATUS_POISON, 0.35, 1, 25),
+        move mv("Horn Attack", T_NOR, MOVE_STYLE_DASH, 25.0, 78.0, 0.96, 390.0, 16.0, 160.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Sludge Bomb", T_PSN, MOVE_STYLE_PROJECTILE, 40.0, 205.0, 1.80, 320.0, 20.0, 155.0, STATUS_POISON, 0.50, 1, 160)
+    ))
+
+    // ==================== TAB 3: EARLY KANTO FAVORITES ====================
+    defs.push(sp(39, "Jigglypuff", TAB_EARLY, T_NOR, T_NONE, 146.0, 14.0, 11.0, 70.0, 15.0, 0.95, 0.98, false, false, false, true, 246, 168, 198,
+        move mv("Pound", T_NOR, MOVE_STYLE_MELEE, 13.0, 34.0, 0.76, 210.0, 14.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Rollout", T_RCK, MOVE_STYLE_DASH, 20.0, 90.0, 0.98, 390.0, 17.0, 165.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Body Slam", T_NOR, MOVE_STYLE_AOE_RING, 28.0, 95.0, 1.55, 250.0, 78.0, 220.0, STATUS_PARALYZE, 0.30, 1, 75),
+        move mv("Hyper Voice", T_NOR, MOVE_STYLE_AOE_RING, 42.0, 145.0, 2.05, 280.0, 108.0, 260.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(41, "Zubat", TAB_EARLY, T_PSN, T_FLY, 76.0, 15.0, 11.0, 112.0, 14.0, 0.70, 0.96, true, false, false, true, 118, 128, 214,
+        move mv("Leech Life", T_BUG, MOVE_STYLE_MELEE, 13.0, 36.0, 0.68, 260.0, 13.0, 80.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Supersonic", T_NOR, MOVE_STYLE_PROJECTILE, 16.0, 165.0, 0.96, 360.0, 11.0, 95.0, STATUS_PARALYZE, 0.25, 1, 25),
+        move mv("Wing Attack", T_FLY, MOVE_STYLE_DASH, 24.0, 88.0, 0.88, 420.0, 16.0, 145.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Air Cutter", T_FLY, MOVE_STYLE_SPREAD, 34.0, 200.0, 1.55, 390.0, 12.0, 145.0, STATUS_NONE, 0.0, 4, 160)
+    ))
+    defs.push(sp(43, "Oddish", TAB_EARLY, T_GRS, T_PSN, 90.0, 16.0, 14.0, 68.0, 14.0, 0.85, 0.95, false, false, false, true, 92, 174, 96,
+        move mv("Absorb", T_GRS, MOVE_STYLE_PROJECTILE, 14.0, 145.0, 0.90, 320.0, 10.0, 75.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Acid", T_PSN, MOVE_STYLE_SPREAD, 18.0, 165.0, 1.15, 330.0, 10.0, 80.0, STATUS_POISON, 0.30, 3, 25),
+        move mv("Razor Leaf", T_GRS, MOVE_STYLE_SPREAD, 24.0, 195.0, 1.35, 350.0, 10.0, 90.0, STATUS_NONE, 0.0, 4, 75),
+        move mv("Solar Beam", T_GRS, MOVE_STYLE_BEAM, 44.0, 260.0, 2.35, 490.0, 18.0, 185.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(52, "Meowth", TAB_EARLY, T_NOR, T_NONE, 82.0, 17.0, 11.0, 116.0, 14.0, 0.78, 0.98, false, false, false, true, 232, 214, 152,
+        move mv("Scratch", T_NOR, MOVE_STYLE_MELEE, 14.0, 34.0, 0.65, 250.0, 14.0, 90.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Bite", T_DRK, MOVE_STYLE_MELEE, 20.0, 38.0, 0.80, 260.0, 15.0, 115.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Pay Day", T_NOR, MOVE_STYLE_SPREAD, 24.0, 195.0, 1.20, 390.0, 10.0, 100.0, STATUS_NONE, 0.0, 4, 75),
+        move mv("Slash", T_NOR, MOVE_STYLE_DASH, 38.0, 96.0, 1.35, 450.0, 20.0, 200.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(54, "Psyduck", TAB_EARLY, T_WAT, T_NONE, 96.0, 17.0, 13.0, 82.0, 15.0, 0.95, 0.98, false, true, false, true, 242, 202, 74,
+        move mv("Scratch", T_NOR, MOVE_STYLE_MELEE, 13.0, 34.0, 0.74, 220.0, 14.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Water Gun", T_WAT, MOVE_STYLE_PROJECTILE, 19.0, 175.0, 1.02, 330.0, 11.0, 115.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Confusion", T_PSY, MOVE_STYLE_PROJECTILE, 26.0, 205.0, 1.25, 350.0, 14.0, 140.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Hydro Pump", T_WAT, MOVE_STYLE_STREAM, 44.0, 235.0, 2.20, 410.0, 18.0, 250.0, STATUS_NONE, 0.0, 6, 160)
+    ))
+    defs.push(sp(58, "Growlithe", TAB_EARLY, T_FIR, T_NONE, 102.0, 20.0, 13.0, 98.0, 16.0, 1.05, 1.0, false, false, false, true, 242, 128, 52,
+        move mv("Bite", T_DRK, MOVE_STYLE_MELEE, 16.0, 38.0, 0.74, 250.0, 15.0, 115.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Ember", T_FIR, MOVE_STYLE_PROJECTILE, 20.0, 175.0, 1.00, 330.0, 11.0, 90.0, STATUS_BURN, 0.25, 1, 25),
+        move mv("Flame Wheel", T_FIR, MOVE_STYLE_DASH, 28.0, 98.0, 1.10, 420.0, 18.0, 175.0, STATUS_BURN, 0.30, 1, 75),
+        move mv("Flamethrower", T_FIR, MOVE_STYLE_STREAM, 40.0, 215.0, 1.75, 360.0, 16.0, 140.0, STATUS_BURN, 0.40, 6, 160)
+    ))
+    defs.push(sp(63, "Abra", TAB_EARLY, T_PSY, T_NONE, 72.0, 24.0, 10.0, 108.0, 14.0, 0.80, 0.96, true, false, false, true, 236, 198, 72,
+        move mv("Confusion", T_PSY, MOVE_STYLE_PROJECTILE, 18.0, 195.0, 0.92, 350.0, 12.0, 110.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Psybeam", T_PSY, MOVE_STYLE_BEAM, 26.0, 235.0, 1.38, 450.0, 13.0, 140.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Psychic", T_PSY, MOVE_STYLE_AOE_RING, 36.0, 210.0, 1.75, 310.0, 78.0, 240.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("FutureSight", T_PSY, MOVE_STYLE_BEAM, 50.0, 280.0, 2.35, 520.0, 20.0, 240.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(129, "Magikarp", TAB_EARLY, T_WAT, T_NONE, 64.0, 10.0, 12.0, 96.0, 14.0, 0.70, 0.96, false, true, false, true, 236, 102, 54,
+        move mv("Splash", T_NOR, MOVE_STYLE_MELEE, 6.0, 30.0, 0.85, 200.0, 12.0, 60.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Tackle", T_NOR, MOVE_STYLE_MELEE, 13.0, 34.0, 0.78, 220.0, 14.0, 100.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Flail", T_NOR, MOVE_STYLE_DASH, 28.0, 86.0, 1.05, 420.0, 18.0, 195.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Hydro Pump", T_WAT, MOVE_STYLE_STREAM, 48.0, 245.0, 2.15, 430.0, 19.0, 280.0, STATUS_NONE, 0.0, 6, 160)
+    ))
+
+    // ==================== TAB 4: BABY POKEMON (GEN II / III) ====================
+    defs.push(sp(172, "Pichu", TAB_BABIES, T_ELC, T_NONE, 62.0, 15.0, 9.0, 114.0, 12.0, 0.55, 0.88, false, false, false, true, 248, 220, 74,
+        move mv("Quick Attack", T_NOR, MOVE_STYLE_DASH, 12.0, 62.0, 0.64, 380.0, 12.0, 85.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("ThunderShock", T_ELC, MOVE_STYLE_LIGHTNING, 18.0, 170.0, 1.02, 400.0, 13.0, 65.0, STATUS_PARALYZE, 0.25, 1, 25),
+        move mv("Spark", T_ELC, MOVE_STYLE_PROJECTILE, 24.0, 195.0, 1.15, 390.0, 12.0, 95.0, STATUS_PARALYZE, 0.30, 1, 75),
+        move mv("Volt Tackle", T_ELC, MOVE_STYLE_DASH, 44.0, 128.0, 1.75, 490.0, 22.0, 240.0, STATUS_PARALYZE, 0.45, 1, 160)
+    ))
+    defs.push(sp(173, "Cleffa", TAB_BABIES, T_NOR, T_NONE, 78.0, 13.0, 11.0, 74.0, 12.0, 0.60, 0.88, false, false, false, true, 248, 178, 198,
+        move mv("Pound", T_NOR, MOVE_STYLE_MELEE, 11.0, 30.0, 0.72, 210.0, 12.0, 80.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Magical Leaf", T_GRS, MOVE_STYLE_SPREAD, 18.0, 185.0, 1.15, 360.0, 10.0, 80.0, STATUS_NONE, 0.0, 3, 25),
+        move mv("Metronome", T_NOR, MOVE_STYLE_METRONOME, 32.0, 225.0, 1.45, 390.0, 22.0, 175.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Psychic", T_PSY, MOVE_STYLE_AOE_RING, 42.0, 200.0, 1.90, 310.0, 88.0, 240.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(174, "Igglybuff", TAB_BABIES, T_NOR, T_NONE, 98.0, 12.0, 9.0, 72.0, 12.0, 0.60, 0.88, false, false, false, true, 248, 158, 188,
+        move mv("Pound", T_NOR, MOVE_STYLE_MELEE, 11.0, 30.0, 0.72, 210.0, 12.0, 80.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Rollout", T_RCK, MOVE_STYLE_DASH, 18.0, 84.0, 0.95, 380.0, 15.0, 150.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Body Slam", T_NOR, MOVE_STYLE_AOE_RING, 26.0, 88.0, 1.50, 250.0, 74.0, 210.0, STATUS_PARALYZE, 0.28, 1, 75),
+        move mv("Hyper Voice", T_NOR, MOVE_STYLE_AOE_RING, 38.0, 138.0, 1.95, 270.0, 98.0, 245.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(175, "Togepi", TAB_BABIES, T_NOR, T_NONE, 76.0, 14.0, 16.0, 76.0, 12.0, 0.65, 0.88, false, false, false, true, 244, 232, 186,
+        move mv("Pound", T_NOR, MOVE_STYLE_MELEE, 11.0, 30.0, 0.74, 210.0, 12.0, 80.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Metronome", T_NOR, MOVE_STYLE_METRONOME, 28.0, 220.0, 1.35, 380.0, 20.0, 165.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("AncientPower", T_RCK, MOVE_STYLE_SPREAD, 26.0, 200.0, 1.38, 350.0, 13.0, 155.0, STATUS_NONE, 0.0, 4, 75),
+        move mv("Metronome", T_PSY, MOVE_STYLE_METRONOME, 48.0, 255.0, 1.75, 440.0, 26.0, 230.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(236, "Tyrogue", TAB_BABIES, T_FGT, T_NONE, 76.0, 18.0, 12.0, 96.0, 13.0, 0.75, 0.90, false, false, false, true, 198, 122, 142,
+        move mv("Tackle", T_NOR, MOVE_STYLE_MELEE, 13.0, 32.0, 0.68, 240.0, 13.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Mach Punch", T_FGT, MOVE_STYLE_DASH, 20.0, 78.0, 0.72, 430.0, 15.0, 150.0, STATUS_NONE, 0.0, 1, 25),
+        move mv("Brick Break", T_FGT, MOVE_STYLE_MELEE, 28.0, 44.0, 0.92, 280.0, 18.0, 200.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Cross Chop", T_FGT, MOVE_STYLE_DASH, 42.0, 96.0, 1.50, 430.0, 22.0, 270.0, STATUS_NONE, 0.0, 1, 160)
+    ))
+    defs.push(sp(238, "Smoochum", TAB_BABIES, T_ICE, T_PSY, 74.0, 21.0, 11.0, 98.0, 13.0, 0.65, 0.90, false, false, false, true, 238, 126, 178,
+        move mv("Pound", T_NOR, MOVE_STYLE_MELEE, 12.0, 32.0, 0.72, 220.0, 12.0, 80.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Powder Snow", T_ICE, MOVE_STYLE_SPREAD, 18.0, 180.0, 1.10, 340.0, 11.0, 85.0, STATUS_FREEZE, 0.25, 4, 25),
+        move mv("Confusion", T_PSY, MOVE_STYLE_PROJECTILE, 26.0, 205.0, 1.20, 360.0, 14.0, 135.0, STATUS_NONE, 0.0, 1, 75),
+        move mv("Blizzard", T_ICE, MOVE_STYLE_AOE_RING, 44.0, 170.0, 2.25, 280.0, 106.0, 200.0, STATUS_FREEZE, 0.50, 1, 160)
+    ))
+    defs.push(sp(239, "Elekid", TAB_BABIES, T_ELC, T_NONE, 78.0, 19.0, 12.0, 116.0, 13.0, 0.75, 0.90, false, false, false, true, 248, 204, 44,
+        move mv("Quick Attack", T_NOR, MOVE_STYLE_DASH, 13.0, 68.0, 0.64, 390.0, 13.0, 95.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("ThunderShock", T_ELC, MOVE_STYLE_LIGHTNING, 19.0, 180.0, 1.00, 410.0, 14.0, 70.0, STATUS_PARALYZE, 0.25, 1, 25),
+        move mv("ThunderPunch", T_ELC, MOVE_STYLE_MELEE, 28.0, 44.0, 0.88, 280.0, 18.0, 155.0, STATUS_PARALYZE, 0.35, 1, 75),
+        move mv("Thunderbolt", T_ELC, MOVE_STYLE_LIGHTNING, 38.0, 225.0, 1.55, 450.0, 26.0, 135.0, STATUS_PARALYZE, 0.40, 1, 160)
+    ))
+    defs.push(sp(240, "Magby", TAB_BABIES, T_FIR, T_NONE, 78.0, 20.0, 11.0, 104.0, 13.0, 0.75, 0.90, false, false, false, true, 238, 92, 62,
+        move mv("Scratch", T_NOR, MOVE_STYLE_MELEE, 13.0, 32.0, 0.68, 230.0, 13.0, 85.0, STATUS_NONE, 0.0, 1, 0),
+        move mv("Ember", T_FIR, MOVE_STYLE_PROJECTILE, 19.0, 170.0, 0.98, 330.0, 11.0, 85.0, STATUS_BURN, 0.28, 1, 25),
+        move mv("Fire Punch", T_FIR, MOVE_STYLE_MELEE, 28.0, 44.0, 0.88, 280.0, 18.0, 155.0, STATUS_BURN, 0.35, 1, 75),
+        move mv("Flamethrower", T_FIR, MOVE_STYLE_STREAM, 38.0, 205.0, 1.65, 360.0, 15.0, 130.0, STATUS_BURN, 0.40, 5, 160)
+    ))
+
     defs
 }
 
@@ -431,18 +584,24 @@ pub fn SpeciesCatalog.index_in_tab(cat: SpeciesCatalog, tab: i32, slot: i32) -> 
 pub fn palette_tab_name(tab: i32) -> str {
     match tab {
         0 => "Starters",
-        1 => "Kanto",
-        2 => "Special",
-        3 => "Legend",
-        4 => "Terrain",
+        1 => "Route 1",
+        2 => "Early",
+        3 => "Babies",
+        4 => "Kanto",
+        5 => "Special",
+        6 => "Legend",
+        7 => "Terrain",
         _ => "",
     }
 }
 
 test "species_catalog_counts" {
     let defs = build_species_defs()
-    assert defs.len() == 32
+    assert defs.len() == 56
     assert defs[0].name == "Charmander"
     assert defs[0].moves.len() == 4
     assert defs[27].name == "Mewtwo"
+    assert defs[32].name == "Pidgey"
+    assert defs[33].name == "Rattata"
+    assert defs[48].name == "Pichu"
 }

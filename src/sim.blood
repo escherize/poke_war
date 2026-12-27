@@ -196,10 +196,11 @@ pub struct BattleSim {
     units: Vec<Unit>
     grid_head: Vec<i32>
     grid_next: Vec<i32>
+    grid_valid: bool
 
     sector_mode: Vec<u8>
     sector_launched: Vec<u8>
-    sector_species_mask: Vec<u32>
+    sector_species_mask: Vec<u64>
     sector_count: Vec<i32>
     sector_red: Vec<i32>
     sector_blue: Vec<i32>
@@ -215,7 +216,9 @@ pub struct BattleSim {
     projs: Vec<Projectile>
     proj_cursor: i32
     beams: Vec<BeamVfx>
+    beam_cursor: i32
     rings: Vec<RingVfx>
+    ring_cursor: i32
     particles: Vec<Particle>
     particle_cursor: i32
     floaters: Vec<Floater>
@@ -250,6 +253,8 @@ pub struct BattleSim {
     bowls: Vec<BowlOrder>
     berries: Vec<BerryOrder>
     query_buf: Vec<i32>
+    water_query_buf: Vec<i32>
+    splash_buf: Vec<i32>
 
     rng: std.rand.Rng
 }
@@ -299,9 +304,10 @@ pub fn BattleSim.init(view_w: i32, view_h: i32, seed: u64) -> BattleSim needs { 
         units: Vec.with_capacity<Unit>(2048),
         grid_head: Vec.filled<i32>(HASH_CELLS.to_u64(), -1),
         grid_next: Vec.filled<i32>(MAX_UNITS.to_u64(), -1),
+        grid_valid: false,
         sector_mode: Vec.filled<u8>(SECTOR_COUNT.to_u64(), SECTOR_FLOW),
         sector_launched: Vec.filled<u8>(SECTOR_COUNT.to_u64(), 0u8),
-        sector_species_mask: Vec.filled<u32>(SECTOR_COUNT.to_u64(), 0u32),
+        sector_species_mask: Vec.filled<u64>(SECTOR_COUNT.to_u64(), 0u64),
         sector_count: Vec.filled<i32>(SECTOR_COUNT.to_u64(), 0),
         sector_red: Vec.filled<i32>(SECTOR_COUNT.to_u64(), 0),
         sector_blue: Vec.filled<i32>(SECTOR_COUNT.to_u64(), 0),
@@ -312,15 +318,17 @@ pub fn BattleSim.init(view_w: i32, view_h: i32, seed: u64) -> BattleSim needs { 
         projs: Vec.filled<Projectile>(MAX_PROJ.to_u64(), empty_proj()),
         proj_cursor: 0,
         beams: Vec.filled<BeamVfx>(MAX_BEAMS.to_u64(), empty_beam()),
+        beam_cursor: 0,
         rings: Vec.filled<RingVfx>(MAX_RINGS.to_u64(), empty_ring()),
+        ring_cursor: 0,
         particles: Vec.filled<Particle>(MAX_PARTICLES.to_u64(), empty_particle()),
         particle_cursor: 0,
         floaters,
-        roster: Vec.with_capacity<RosterEntry>(32),
+        roster: Vec.with_capacity<RosterEntry>(poke_war.species.MAX_SPECIES.to_u64()),
         total_red: 0, total_blue: 0, total_ko: 0,
         tb_running: false, tb_elapsed: 0.0, tb_sample_timer: 0.0,
-        tb_start_red: Vec.filled<i32>(32, 0),
-        tb_start_blue: Vec.filled<i32>(32, 0),
+        tb_start_red: Vec.filled<i32>(poke_war.species.MAX_SPECIES.to_u64(), 0),
+        tb_start_blue: Vec.filled<i32>(poke_war.species.MAX_SPECIES.to_u64(), 0),
         tb_start_total_red: 0, tb_start_total_blue: 0,
         tb_hist_t: Vec.with_capacity<f32>(MAX_HISTORY.to_u64()),
         tb_hist_red: Vec.with_capacity<i32>(MAX_HISTORY.to_u64()),
@@ -335,6 +343,8 @@ pub fn BattleSim.init(view_w: i32, view_h: i32, seed: u64) -> BattleSim needs { 
         bowls: Vec.with_capacity<BowlOrder>(1024),
         berries: Vec.with_capacity<BerryOrder>(256),
         query_buf: Vec.with_capacity<i32>(256),
+        water_query_buf: Vec.with_capacity<i32>(64),
+        splash_buf: Vec.with_capacity<i32>(64),
         rng: std.rand.seeded(seed),
     }
 }
@@ -344,8 +354,29 @@ pub fn BattleSim.resize(mut sim: BattleSim, w: i32, h: i32) {
     sim.view_h = h
 }
 
+priv fn clear_grid(mut sim: BattleSim) {
+    for c in 0..sim.grid_head.len() { sim.grid_head[c] = -1 }
+    sim.grid_valid = false
+}
+
+priv fn rebuild_grid_only(mut sim: BattleSim) {
+    for c in 0..sim.grid_head.len() { sim.grid_head[c] = -1 }
+    let n = sim.units.len()
+    for i in 0..n {
+        let u = sim.units[i]
+        if u.fainting { sim.grid_next[i] = -1; continue }
+        let cx = clampi((u.x / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+        let cy = clampi((u.y / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+        let cell = (cy * HASH_W + cx).to_u64()
+        sim.grid_next[i] = sim.grid_head[cell]
+        sim.grid_head[cell] = i.to_i32()
+    }
+    sim.grid_valid = true
+}
+
 pub fn BattleSim.clear(mut sim: BattleSim) needs { poke_war.rl.Raylib } {
     sim.units.clear()
+    clear_grid(mut sim)
     for i in 0..sim.projs.len() { sim.projs[i].active = false }
     for i in 0..sim.beams.len() { sim.beams[i].active = false }
     for i in 0..sim.rings.len() { sim.rings[i].active = false }
@@ -429,22 +460,30 @@ priv fn spawn_burst(mut sim: BattleSim, x: f32, y: f32, col: poke_war.rl.Color, 
 }
 
 priv fn spawn_ring(mut sim: BattleSim, x: f32, y: f32, max_r: f32, mtype: i32, life: f32, filled: bool) {
-    for i in 0..sim.rings.len() {
-        if !sim.rings[i].active {
-            sim.rings[i] = RingVfx { active: true, x, y, radius: 6.0, max_radius: max_r, mtype, life, max_life: life, filled }
-            return
-        }
+    let idx = sim.ring_cursor
+    for k in 0i32..8i32 {
+        let cand = (sim.ring_cursor + k) % MAX_RINGS
+        if !sim.rings[cand.to_u64()].active { idx = cand; break }
     }
+    sim.ring_cursor = (idx + 1) % MAX_RINGS
+    sim.rings[idx.to_u64()] = RingVfx { active: true, x, y, radius: 6.0, max_radius: max_r, mtype, life, max_life: life, filled }
 }
 
 priv fn spawn_beam(mut sim: BattleSim, x0: f32, y0: f32, x1: f32, y1: f32, mtype: i32, width: f32, life: f32, is_lightning: bool) {
-    for i in 0..sim.beams.len() {
-        if !sim.beams[i].active {
-            let sd = sim.rng.next().to_u32()
-            sim.beams[i] = BeamVfx { active: true, x0, y0, x1, y1, mtype, width, life, max_life: life, is_lightning, seed: sd }
-            return
-        }
+    let idx = sim.beam_cursor
+    for k in 0i32..8i32 {
+        let cand = (sim.beam_cursor + k) % MAX_BEAMS
+        if !sim.beams[cand.to_u64()].active { idx = cand; break }
     }
+    sim.beam_cursor = (idx + 1) % MAX_BEAMS
+    let wmax = poke_war.terrain.WORLD_W.to_f32() + 256.0
+    let hmax = poke_war.terrain.WORLD_H.to_f32() + 256.0
+    let cx0 = std.f32.clamp(x0, -256.0, wmax)
+    let cy0 = std.f32.clamp(y0, -256.0, hmax)
+    let cx1 = std.f32.clamp(x1, -256.0, wmax)
+    let cy1 = std.f32.clamp(y1, -256.0, hmax)
+    let sd = sim.rng.next().to_u32()
+    sim.beams[idx.to_u64()] = BeamVfx { active: true, x0: cx0, y0: cy0, x1: cx1, y1: cy1, mtype, width, life, max_life: life, is_lightning, seed: sd }
 }
 
 priv fn spawn_floater(mut sim: BattleSim, x: f32, y: f32, text: str, col: poke_war.rl.Color, scale: f32, priority: bool) {
@@ -503,12 +542,24 @@ priv fn grant_xp(
     }
 }
 
+priv fn clamp_kb(vx: f32, vy: f32) -> (f32, f32) {
+    let s2 = vx * vx + vy * vy
+    if !(s2 >= 0.0) { return (0.0, 0.0) }
+    let max_kb: f32 = 820.0
+    if s2 > max_kb * max_kb {
+        let inv = max_kb / std.f32.sqrt(s2)
+        return (vx * inv, vy * inv)
+    }
+    (vx, vy)
+}
+
 priv fn launch_unit_bowling(mut sim: BattleSim, vidx: u64, attacker_idx: i32, vx: f32, vy: f32) {
+    let c = clamp_kb(vx, vy)
     sim.units[vidx].launched = true
     sim.units[vidx].launch_timer = 0.68
     sim.units[vidx].launch_attacker = attacker_idx
-    sim.units[vidx].kb_vx = vx
-    sim.units[vidx].kb_vy = vy
+    sim.units[vidx].kb_vx = c.0
+    sim.units[vidx].kb_vy = c.1
     let sx = clampi((sim.units[vidx].x / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_W - 1)
     let sy = clampi((sim.units[vidx].y / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_H - 1)
     sim.sector_launched[(sy * SECTOR_W + sx).to_u64()] = 1u8
@@ -580,12 +631,14 @@ priv fn apply_damage(
     // Knockback + HECKSWARM DOMINO BOWLING LAUNCH!
     let kb_scale = if mult >= 2.0 { 1.42 } else if mult < 1.0 { 0.65 } else { 1.0 }
     let kb = (knockback * kb_scale) / std.f32.max(v_mass, 0.6)
-    sim.units[vi].kb_vx = sim.units[vi].kb_vx + dir_x * kb
-    sim.units[vi].kb_vy = sim.units[vi].kb_vy + dir_y * kb
-    let kvx = sim.units[vi].kb_vx
-    let kvy = sim.units[vi].kb_vy
+    let ckb = clamp_kb(sim.units[vi].kb_vx + dir_x * kb, sim.units[vi].kb_vy + dir_y * kb)
+    sim.units[vi].kb_vx = ckb.0
+    sim.units[vi].kb_vy = ckb.1
+    let kvx = ckb.0
+    let kvy = ckb.1
     if kvx * kvx + kvy * kvy > 225.0 * 225.0 {
-        launch_unit_bowling(mut sim, vi, attacker_idx, kvx * 1.25, kvy * 1.25)
+        let boost: f32 = if sim.units[vi].launched { 1.0 } else { 1.25 }
+        launch_unit_bowling(mut sim, vi, attacker_idx, kvx * boost, kvy * boost)
     }
 
     // Status infliction
@@ -645,6 +698,7 @@ priv fn apply_damage(
 
 priv fn query_hash_circle(sim: BattleSim, cx: f32, cy: f32, radius: f32, mut out: Vec<i32>, max_out: u64) {
     out.clear()
+    let ulen = sim.units.len()
     let x0 = clampi(std.f32.floor((cx - radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
     let x1 = clampi(std.f32.floor((cx + radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
     let y0 = clampi(std.f32.floor((cy - radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
@@ -655,14 +709,54 @@ priv fn query_hash_circle(sim: BattleSim, cx: f32, cy: f32, radius: f32, mut out
         for gx in x0..=x1 {
             if out.len() >= max_out { return }
             let cur = sim.grid_head[(row + gx).to_u64()]
-            while cur >= 0 && out.len() < max_out {
+            let steps = 0i32
+            while cur >= 0 && out.len() < max_out && steps < 28 {
                 let cu = cur.to_u64()
+                if cu >= ulen { break }
                 if !sim.units[cu].fainting {
                     let dx = sim.units[cu].x - cx
                     let dy = sim.units[cu].y - cy
                     if dx * dx + dy * dy <= r2 { out.push(cur) }
                 }
                 cur = sim.grid_next[cu]
+                steps = steps + 1
+            }
+        }
+    }
+}
+
+priv fn query_into_buf(mut sim: BattleSim, cx: f32, cy: f32, radius: f32, max_out: u64, which: i32) {
+    if which == 0 { sim.query_buf.clear() }
+    else if which == 1 { sim.water_query_buf.clear() }
+    else { sim.splash_buf.clear() }
+    let ulen = sim.units.len()
+    let x0 = clampi(std.f32.floor((cx - radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+    let x1 = clampi(std.f32.floor((cx + radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+    let y0 = clampi(std.f32.floor((cy - radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+    let y1 = clampi(std.f32.floor((cy + radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+    let r2 = radius * radius
+    let cnt: u64 = 0
+    for gy in y0..=y1 {
+        let row = gy * HASH_W
+        for gx in x0..=x1 {
+            if cnt >= max_out { return }
+            let cur = sim.grid_head[(row + gx).to_u64()]
+            let steps = 0i32
+            while cur >= 0 && cnt < max_out && steps < 28 {
+                let cu = cur.to_u64()
+                if cu >= ulen { break }
+                if !sim.units[cu].fainting {
+                    let dx = sim.units[cu].x - cx
+                    let dy = sim.units[cu].y - cy
+                    if dx * dx + dy * dy <= r2 {
+                        if which == 0 { sim.query_buf.push(cur) }
+                        else if which == 1 { sim.water_query_buf.push(cur) }
+                        else { sim.splash_buf.push(cur) }
+                        cnt = cnt + 1
+                    }
+                }
+                cur = sim.grid_next[cu]
+                steps = steps + 1
             }
         }
     }
@@ -745,13 +839,13 @@ priv fn conduct_water_lightning(
     attacker_idx: i32, sx: f32, sy: f32, power: f32
 ) needs { poke_war.rl.Raylib } {
     if sim.terrain.surface_at(sx, sy) != poke_war.terrain.SURF_WATER { return }
-    let near = Vec.with_capacity<i32>(64)
-    query_hash_circle(sim, sx, sy, 165.0, mut near, 64)
+    query_into_buf(mut sim, sx, sy, 165.0, 64, 1)
     let chains = 0i32
     let n = sim.units.len().to_i32()
-    for k in 0..near.len() {
+    let n_near = sim.water_query_buf.len()
+    for k in 0..n_near {
         if chains >= 5 { break }
-        let i = near[k]
+        let i = sim.water_query_buf[k]
         if i == attacker_idx || i < 0 || i >= n { continue }
         let ui = i.to_u64()
         if attacker_idx >= 0 && attacker_idx < n {
@@ -988,10 +1082,10 @@ priv fn execute_move(
         spawn_beam(mut sim, cast_x, cast_y, ex, ey, mv_type, mv_radius * 0.75, 0.34, false)
         sim.screen_shake = std.f32.max(sim.screen_shake, 3.6)
 
-        let near = Vec.with_capacity<i32>(160)
-        query_hash_circle(sim, (cast_x + ex) * 0.5, (cast_y + ey) * 0.5, beam_len * 0.55 + 32.0, mut near, 160)
-        for k in 0..near.len() {
-            let i = near[k]
+        query_into_buf(mut sim, (cast_x + ex) * 0.5, (cast_y + ey) * 0.5, beam_len * 0.55 + 32.0, 160, 0)
+        let n_near = sim.query_buf.len()
+        for k in 0..n_near {
+            let i = sim.query_buf[k]
             if i == uidx { continue }
             let oi = i.to_u64()
             if !are_enemies(sim.team_battle, sim.units[ui], sim.units[oi]) { continue }
@@ -1021,10 +1115,10 @@ priv fn execute_move(
         spawn_beam(mut sim, sx, sy, tx, ty - 14.0, poke_war.types.TYPE_ELECTRIC, if sky_bolt { 6.0 } else { 3.6 }, 0.28, true)
         spawn_ring(mut sim, tx, ty - 10.0, mv_radius * 1.15, poke_war.types.TYPE_ELECTRIC, 0.28, false)
 
-        let near = Vec.with_capacity<i32>(96)
-        query_hash_circle(sim, tx, ty, mv_radius + 24.0, mut near, 96)
-        for k in 0..near.len() {
-            let i = near[k]
+        query_into_buf(mut sim, tx, ty, mv_radius + 24.0, 96, 0)
+        let n_near = sim.query_buf.len()
+        for k in 0..n_near {
+            let i = sim.query_buf[k]
             if i == uidx { continue }
             if !are_enemies(sim.team_battle, sim.units[ui], sim.units[i.to_u64()]) { continue }
             let fall = if i == tidx { 1.0 } else { 0.72 }
@@ -1043,10 +1137,10 @@ priv fn execute_move(
         if mv_type == poke_war.types.TYPE_WATER { sim.terrain.cool_lava_area(cx, cy, mv_radius * 0.85) }
         if mv_type == poke_war.types.TYPE_ELECTRIC { conduct_water_lightning(mut sim, cat, mut audio, uidx, cx, cy, mv_power * 0.8) }
 
-        let near = Vec.with_capacity<i32>(160)
-        query_hash_circle(sim, cx, cy, mv_radius + 26.0, mut near, 160)
-        for k in 0..near.len() {
-            let i = near[k]
+        query_into_buf(mut sim, cx, cy, mv_radius + 26.0, 160, 0)
+        let n_near = sim.query_buf.len()
+        for k in 0..n_near {
+            let i = sim.query_buf[k]
             if i == uidx { continue }
             let oi = i.to_u64()
             if !are_enemies(sim.team_battle, sim.units[ui], sim.units[oi]) { continue }
@@ -1112,6 +1206,13 @@ pub fn BattleSim.spawn_unit(mut sim: BattleSim, cat: poke_war.species.SpeciesCat
         nap_timer: 0.0, ripple_timer: 0.0, status_timer: 0.0, status_tick: 0.0, launch_timer: 0.0,
         launch_attacker: -1, bowl_hit_tick: 0u32,
     })
+    if sim.grid_valid {
+        let gcx = clampi((cx / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+        let gcy = clampi((cy / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+        let gcell = (gcy * HASH_W + gcx).to_u64()
+        sim.grid_next[slot.to_u64()] = sim.grid_head[gcell]
+        sim.grid_head[gcell] = slot
+    }
     if sim.units.len().to_i32() > sim.peak_units { sim.peak_units = sim.units.len().to_i32() }
     if sim.units.len() < 1200 {
         spawn_burst(mut sim, cx, cy - 10.0, accent, 3, 44.0, 2.8)
@@ -1132,6 +1233,9 @@ pub fn BattleSim.paint_units(
 
     let spawned_any = false
     let md2 = (spacing * 0.85) * (spacing * 0.85)
+    if sim.units.len() >= 256 && !sim.grid_valid {
+        rebuild_grid_only(mut sim)
+    }
     for a in 0i32..attempts {
         if sim.units.len().to_i32() >= MAX_UNITS { break }
         let px = wx
@@ -1150,8 +1254,9 @@ pub fn BattleSim.paint_units(
            py < 28.0 || py > poke_war.terrain.WORLD_H.to_f32() - 28.0 { continue }
 
         let crowded = false
-        if sim.units.len() < 256 {
-            for i in 0..sim.units.len() {
+        let ulen = sim.units.len()
+        if ulen < 256 || !sim.grid_valid {
+            for i in 0..ulen {
                 if sim.units[i].fainting { continue }
                 let dx = sim.units[i].x - px
                 let dy = sim.units[i].y - py
@@ -1170,6 +1275,7 @@ pub fn BattleSim.paint_units(
                     let checks = 0i32
                     while cur >= 0 && checks < 8 {
                         let cu = cur.to_u64()
+                        if cu >= ulen { break }
                         let dx = sim.units[cu].x - px
                         let dy = sim.units[cu].y - py
                         if dx * dx + dy * dy < md2 { crowded = true; break }
@@ -1180,7 +1286,12 @@ pub fn BattleSim.paint_units(
             }
         }
         if !crowded {
-            if sim.spawn_unit(cat, species_id, px, py, team) >= 0 { spawned_any = true }
+            if sim.spawn_unit(cat, species_id, px, py, team) >= 0 {
+                spawned_any = true
+                if sim.units.len() >= 256 && !sim.grid_valid {
+                    rebuild_grid_only(mut sim)
+                }
+            }
         }
     }
     if spawned_any {
@@ -1263,6 +1374,7 @@ pub fn BattleSim.erase(mut sim: BattleSim, mut audio: poke_war.audio.AudioBank, 
     }
     sim.terrain.erase(wx, wy, r)
     if erased {
+        clear_grid(mut sim)
         audio.play(poke_war.audio.SFX_ERASE, 0.10)
         sim.rebuild_roster()
     }
@@ -1313,7 +1425,8 @@ pub fn BattleSim.toggle_pause(mut sim: BattleSim) {
             sim.tb_winner = TEAM_NONE
             sim.tb_victory_open = false
             sim.tb_victory_delay = 0.0
-            for s in 0..32u64 {
+            let max_sp = poke_war.species.MAX_SPECIES.to_u64()
+            for s in 0..max_sp {
                 sim.tb_start_red[s] = 0
                 sim.tb_start_blue[s] = 0
             }
@@ -1331,9 +1444,11 @@ pub fn BattleSim.toggle_pause(mut sim: BattleSim) {
 }
 
 pub fn BattleSim.rebuild_roster(mut sim: BattleSim) {
-    let counts = Vec.filled<i32>(32, 0)
-    let reds = Vec.filled<i32>(32, 0)
-    let blues = Vec.filled<i32>(32, 0)
+    let max_sp_i = poke_war.species.MAX_SPECIES
+    let max_sp = max_sp_i.to_u64()
+    let counts = Vec.filled<i32>(max_sp, 0)
+    let reds = Vec.filled<i32>(max_sp, 0)
+    let blues = Vec.filled<i32>(max_sp, 0)
     let tot_r = 0i32
     let tot_b = 0i32
 
@@ -1341,13 +1456,14 @@ pub fn BattleSim.rebuild_roster(mut sim: BattleSim) {
         let u = sim.units[i]
         if u.fainting { continue }
         let sid = u.species_id.to_u64()
+        if sid >= max_sp { continue }
         counts[sid] = counts[sid] + 1
         if u.team == TEAM_RED { reds[sid] = reds[sid] + 1; tot_r = tot_r + 1 }
         if u.team == TEAM_BLUE { blues[sid] = blues[sid] + 1; tot_b = tot_b + 1 }
     }
 
     sim.roster.clear()
-    for s in 0i32..32i32 {
+    for s in 0i32..max_sp_i {
         let su = s.to_u64()
         if counts[su] > 0 {
             sim.roster.push(RosterEntry { species_id: s, count: counts[su], red_count: reds[su], blue_count: blues[su] })
@@ -1376,7 +1492,7 @@ priv fn build_sectors_and_hash(mut sim: BattleSim) {
         sim.sector_count[s] = 0
         sim.sector_red[s] = 0
         sim.sector_blue[s] = 0
-        sim.sector_species_mask[s] = 0u32
+        sim.sector_species_mask[s] = 0u64
         sim.sector_cx[s] = 0.0
         sim.sector_cy[s] = 0.0
         sim.sector_mode[s] = SECTOR_FLOW
@@ -1400,10 +1516,11 @@ priv fn build_sectors_and_hash(mut sim: BattleSim) {
         sim.sector_cy[sec] = sim.sector_cy[sec] + u.y
         if u.team == TEAM_RED { sim.sector_red[sec] = sim.sector_red[sec] + 1 }
         if u.team == TEAM_BLUE { sim.sector_blue[sec] = sim.sector_blue[sec] + 1 }
-        let bit = 1u32 << (u.species_id & 31).to_u32()
+        let bit = 1u64 << (u.species_id & 63).to_u64()
         sim.sector_species_mask[sec] = sim.sector_species_mask[sec] | bit
         if u.launched { sim.sector_launched[sec] = 1u8 }
     }
+    sim.grid_valid = true
 
     for s in 0..sim.sector_count.len() {
         if sim.sector_count[s] > 0 {
@@ -1421,7 +1538,7 @@ priv fn build_sectors_and_hash(mut sim: BattleSim) {
                 continue
             }
             if sim.sector_count[s] == 0 { continue }
-            let comb_mask = 0u32
+            let comb_mask = 0u64
             let comb_r = 0i32
             let comb_b = 0i32
             for oy in -1i32..=1i32 {
@@ -1437,7 +1554,7 @@ priv fn build_sectors_and_hash(mut sim: BattleSim) {
                 }
             }
             let hostile = if sim.team_battle { comb_r > 0 && comb_b > 0 }
-                else { comb_mask != 0u32 && (comb_mask & (comb_mask - 1u32)) != 0u32 }
+                else { comb_mask != 0u64 && (comb_mask & (comb_mask - 1u64)) != 0u64 }
             if hostile { sim.sector_mode[s] = SECTOR_ACTIVE }
         }
     }
@@ -1462,14 +1579,14 @@ priv fn find_macro_enemy_goal(sim: BattleSim, u: Unit) -> (bool, f32, f32) {
     let found = false
     let gx: f32 = 0.0
     let gy: f32 = 0.0
-    let my_bit = 1u32 << (u.species_id & 31).to_u32()
+    let my_bit = 1u64 << (u.species_id & 63).to_u64()
 
     for s in 0..sim.sector_count.len() {
         if sim.sector_count[s] == 0 { continue }
         let has_enemy = if sim.team_battle {
             if u.team == TEAM_RED { sim.sector_blue[s] > 0 } else { sim.sector_red[s] > 0 }
         } else {
-            (sim.sector_species_mask[s] & ~my_bit) != 0u32
+            (sim.sector_species_mask[s] & ~my_bit) != 0u64
         }
         if !has_enemy { continue }
         let dx = sim.sector_cx[s] - u.x
@@ -1589,8 +1706,8 @@ pub fn BattleSim.update(
         let u = sim.units[i]
         if u.fainting {
             u.faint_timer = u.faint_timer - dt
-            u.x = u.x + u.kb_vx * dt
-            u.y = u.y + u.kb_vy * dt
+            u.x = std.f32.clamp(u.x + u.kb_vx * dt, 24.0, world_wf - 24.0)
+            u.y = std.f32.clamp(u.y + u.kb_vy * dt, 24.0, world_hf - 24.0)
             u.kb_vx = u.kb_vx * (1.0 - dt * 5.0)
             u.kb_vy = u.kb_vy * (1.0 - dt * 5.0)
             sim.units[i] = u
@@ -1848,7 +1965,8 @@ pub fn BattleSim.update(
                 let nx_c = cx + ox
                 if nx_c < 0 || nx_c >= HASH_W || n_cnt >= 5 { continue }
                 let cur = sim.grid_head[(ny_c * HASH_W + nx_c).to_u64()]
-                while cur >= 0 && n_cnt < 5 {
+                let cell_checks = 0i32
+                while cur >= 0 && n_cnt < 5 && cell_checks < 16 {
                     if cur != i.to_i32() {
                         let o = sim.units[cur.to_u64()]
                         if !o.fainting {
@@ -1866,6 +1984,7 @@ pub fn BattleSim.update(
                         }
                     }
                     cur = sim.grid_next[cur.to_u64()]
+                    cell_checks = cell_checks + 1
                 }
             }
         }
@@ -1950,14 +2069,14 @@ pub fn BattleSim.update(
     }
 
     // 3. Prop Collisions (Trees, Boulders, Voltorb Mines)
-    let near_p = Vec.with_capacity<i32>(64)
     for p in 0..sim.terrain.props.len() {
         let pr = sim.terrain.props[p]
         if !pr.active { continue }
         if pr.ptype != poke_war.terrain.PROP_WALL && pr.ptype != poke_war.terrain.PROP_TREE && pr.ptype != poke_war.terrain.PROP_TRAP { continue }
-        query_hash_circle(sim, pr.x, pr.y, pr.radius + 28.0, mut near_p, 64)
-        for k in 0..near_p.len() {
-            let ui = near_p[k].to_u64()
+        query_into_buf(mut sim, pr.x, pr.y, pr.radius + 28.0, 64, 0)
+        let n_np = sim.query_buf.len()
+        for k in 0..n_np {
+            let ui = sim.query_buf[k].to_u64()
             let sp_i = sim.units[ui].display_species.to_u64()
             if cat.defs[sp_i].is_flying { continue }
             let dx = sim.units[ui].x - pr.x
@@ -2016,8 +2135,6 @@ pub fn BattleSim.update(
     }
 
     // 5. Update Projectiles (spatial-hash collision)
-    let near_pr = Vec.with_capacity<i32>(32)
-    let spl = Vec.with_capacity<i32>(64)
     for i in 0..sim.projs.len() {
         if !sim.projs[i].active { continue }
         sim.projs[i].life = sim.projs[i].life - dt
@@ -2073,9 +2190,10 @@ pub fn BattleSim.update(
         let spd = std.f32.max(1.0, std.f32.hypot(pr.vx, pr.vy))
         let pnx = pr.vx / spd
         let pny = pr.vy / spd
-        query_hash_circle(sim, pr.x, pr.y + 12.0, pr.radius + 26.0, mut near_pr, 32)
-        for k in 0..near_pr.len() {
-            let j = near_pr[k]
+        query_into_buf(mut sim, pr.x, pr.y + 12.0, pr.radius + 26.0, 32, 0)
+        let n_npr = sim.query_buf.len()
+        for k in 0..n_npr {
+            let j = sim.query_buf[k]
             if j == pr.owner_idx { continue }
             let ju = j.to_u64()
             let is_enemy = if sim.team_battle { sim.units[ju].team != pr.owner_team } else { sim.units[ju].species_id != pr.owner_species }
@@ -2090,9 +2208,10 @@ pub fn BattleSim.update(
                 }
                 if pr.is_fire_blast || pr.radius >= 20.0 {
                     spawn_ring(mut sim, pr.x, pr.y, pr.radius * 2.2, pr.mtype, 0.30, true)
-                    query_hash_circle(sim, pr.x, pr.y + 12.0, pr.radius * 2.2, mut spl, 64)
-                    for s in 0..spl.len() {
-                        let m = spl[s]
+                    query_into_buf(mut sim, pr.x, pr.y + 12.0, pr.radius * 2.2, 64, 2)
+                    let n_spl = sim.splash_buf.len()
+                    for s in 0..n_spl {
+                        let m = sim.splash_buf[s]
                         if m == j || m == pr.owner_idx { continue }
                         let mu = m.to_u64()
                         let en2 = if sim.team_battle { sim.units[mu].team != pr.owner_team } else { sim.units[mu].species_id != pr.owner_species }
@@ -2109,14 +2228,19 @@ pub fn BattleSim.update(
 
     // 6. Swap-Remove Fainted Units (O(N) compaction)
     let wi: u64 = 0
+    let removed_any = false
     while wi < sim.units.len() {
         if sim.units[wi].fainting && sim.units[wi].faint_timer <= 0.0 {
             let last = sim.units.len() - 1
             if wi < last { sim.units[wi] = sim.units[last] }
             let _ = try { sim.units.pop()? } catch { _ => sim.units[0] }
+            removed_any = true
         } else {
             wi = wi + 1
         }
+    }
+    if removed_any {
+        clear_grid(mut sim)
     }
 
     // 7. Update Beams & Rings
@@ -2423,7 +2547,7 @@ priv fn lcg_next(s: u32) -> u32 {
     s * 1664525u32 + 1013904223u32
 }
 
-priv fn draw_beam(b: BeamVfx) needs { poke_war.rl.Raylib } {
+priv fn draw_beam(b: BeamVfx, dense: bool, very_dense: bool) needs { poke_war.rl.Raylib } {
     let t = std.f32.clamp(b.life / b.max_life, 0.0, 1.0)
     let c = poke_war.types.type_color(b.mtype)
     let dk = poke_war.types.type_dark_color(b.mtype)
@@ -2431,11 +2555,13 @@ priv fn draw_beam(b: BeamVfx) needs { poke_war.rl.Raylib } {
     if b.is_lightning {
         let prev = poke_war.rl.vec2(b.x0, b.y0)
         let rng = b.seed
-        for s in 1i32..=8i32 {
-            let frac = s.to_f32() / 8.0
+        let segs = if dense { 5i32 } else { 8i32 }
+        let segsf = segs.to_f32()
+        for s in 1i32..=segs {
+            let frac = s.to_f32() / segsf
             let lx = b.x0 + (b.x1 - b.x0) * frac
             let ly = b.y0 + (b.y1 - b.y0) * frac
-            if s < 8 {
+            if s < segs {
                 rng = lcg_next(rng)
                 let jx = ((rng & 255u32).to_f32() / 127.5 - 1.0) * 16.0
                 rng = lcg_next(rng)
@@ -2444,7 +2570,9 @@ priv fn draw_beam(b: BeamVfx) needs { poke_war.rl.Raylib } {
                 ly = std.f32.floor((ly + jy) * 0.5) * 2.0
             }
             let cur = poke_war.rl.vec2(lx, ly)
-            poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 2.2 * t, move poke_war.rl.rgba(184, 128, 12, (165.0 * t).to_u8()))
+            if !very_dense {
+                poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 2.2 * t, move poke_war.rl.rgba(184, 128, 12, (165.0 * t).to_u8()))
+            }
             poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 1.45 * t, move poke_war.rl.rgba(255, 214, 38, (245.0 * t).to_u8()))
             poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 0.65 * t, move poke_war.rl.rgba(255, 255, 232, (255.0 * t).to_u8()))
             prev = cur
@@ -2582,8 +2710,21 @@ pub fn BattleSim.render(mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog
         if !pr.active || pr.x < vx0 || pr.x > vx1 || pr.y < vy0 || pr.y > vy1 { continue }
         draw_projectile(pr)
     }
+    let active_beams = 0i32
     for i in 0..sim.beams.len() {
-        if sim.beams[i].active { draw_beam(sim.beams[i]) }
+        if sim.beams[i].active { active_beams = active_beams + 1 }
+    }
+    let dense_beams = active_beams > 48
+    let very_dense_beams = active_beams > 96
+    for i in 0..sim.beams.len() {
+        let b = sim.beams[i]
+        if !b.active { continue }
+        let bx_min = std.f32.min(b.x0, b.x1) - 48.0
+        let bx_max = std.f32.max(b.x0, b.x1) + 48.0
+        let by_min = std.f32.min(b.y0, b.y1) - 48.0
+        let by_max = std.f32.max(b.y0, b.y1) + 48.0
+        if bx_max < vx0 || bx_min > vx1 || by_max < vy0 || by_min > vy1 { continue }
+        draw_beam(b, dense_beams, very_dense_beams)
     }
 
     for i in 0..sim.particles.len() {

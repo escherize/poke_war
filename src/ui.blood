@@ -24,6 +24,7 @@ pub struct UiState {
 
     mouse_over_ui: bool
     hide_cursor: bool
+    space_panning: bool
 }
 
 pub fn get_mouse() -> poke_war.rl.Vector2 needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
@@ -176,7 +177,7 @@ pub fn UiState.init(font_dir: str) -> UiState needs { poke_war.rl.Raylib } {
         eraser_mode: false, ui_hidden: false, show_type_chart: false,
         brush_radius: 28.0, team_toggle_anim: 0.0,
         hovered_tab: -1, hovered_slot: -1, hovered_btn: -1,
-        mouse_over_ui: false, hide_cursor: false,
+        mouse_over_ui: false, hide_cursor: false, space_panning: false,
     }
 }
 
@@ -208,13 +209,13 @@ priv fn compute_dock_layout(vw: i32, vh: i32) -> DockLayout {
     let dock_rect = poke_war.rl.rect(dock_x, dock_y, dock_w, dock_h)
 
     let tab_h: f32 = 35.0
-    let tws: [f32; 5] = [86.0, 68.0, 78.0, 78.0, 80.0]
-    let total_tw: f32 = 16.0 + 86.0 + 68.0 + 78.0 + 78.0 + 80.0
+    let tws: [f32; 8] = [68.0, 66.0, 54.0, 62.0, 58.0, 64.0, 64.0, 66.0]
+    let total_tw: f32 = 16.0 + 68.0 + 66.0 + 54.0 + 62.0 + 58.0 + 64.0 + 64.0 + 66.0
     let tabs_box = poke_war.rl.rect(dock_x + 4.0, dock_y - tab_h + 6.0, total_tw, tab_h)
 
-    let tab_rects = Vec.with_capacity<poke_war.rl.Rectangle>(5)
+    let tab_rects = Vec.with_capacity<poke_war.rl.Rectangle>(8)
     let tx = tabs_box.x + 8.0
-    for i in 0..5 {
+    for i in 0..8 {
         tab_rects.push(poke_war.rl.rect(tx, tabs_box.y + 4.0, tws[i], tab_h - 9.0))
         tx = tx + tws[i]
     }
@@ -233,10 +234,6 @@ pub fn UiState.update_and_handle(
     let target_anim: f32 = if sim.team_battle { 1.0 } else { 0.0 }
     ui.team_toggle_anim = ui.team_toggle_anim + (target_anim - ui.team_toggle_anim) * std.f32.min(1.0, dt * 14.0)
 
-    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_SPACE) && !sim.tb_victory_open {
-        sim.toggle_pause()
-        audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
-    }
     if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_C) {
         sim.clear()
         audio.play(poke_war.audio.SFX_CLEAR, 0.05)
@@ -366,7 +363,7 @@ pub fn UiState.update_and_handle(
     if poke_war.rl.point_in_rect(mp, layout.dock_rect) || poke_war.rl.point_in_rect(mp, layout.tabs_box) {
         ui.mouse_over_ui = true
     }
-    for i in 0i32..5i32 {
+    for i in 0i32..poke_war.species.TAB_COUNT {
         if poke_war.rl.point_in_rect(mp, layout.tab_rects[i.to_u64()]) {
             ui.hovered_tab = i
             if lclick {
@@ -540,17 +537,18 @@ priv fn draw_team_card(
         poke_war.rl.draw_text(ui.font_bold, "WINNER", wp.x + (wp.width - wsz.x) * 0.5, wp.y + (wp.height - wsz.y) * 0.5, 11.5, 0.7, win_bg)
     }
 
-    let cur = Vec.filled<i32>(32, 0)
+    let max_sp = poke_war.species.MAX_SPECIES.to_u64()
+    let cur = Vec.filled<i32>(max_sp, 0)
     for i in 0..sim.units.len() {
         if !sim.units[i].fainting && sim.units[i].team == team {
             let sid = sim.units[i].species_id.to_u64()
-            cur[sid] = cur[sid] + 1
+            if sid < max_sp { cur[sid] = cur[sid] + 1 }
         }
     }
 
     let row_y = r.y + 42.0
     let shown = 0i32
-    for s in 0..32u64 {
+    for s in 0..max_sp {
         if shown >= 4 { break }
         let st_c = if team == poke_war.sim.TEAM_RED { sim.tb_start_red[s] } else { sim.tb_start_blue[s] }
         let en_c = cur[s]
@@ -698,8 +696,15 @@ pub fn UiState.draw(
     let mp = get_mouse()
     let white = poke_war.rl.rgb(255, 255, 255)
 
-    // Paint Brush Cursor Ring
-    if !ui.hide_cursor && !ui.mouse_over_ui && !ui.show_type_chart && !sim.tb_victory_open && (mp.x > 2.0 || mp.y > 2.0) {
+    // Pan Mode Cursor vs Paint Brush Cursor Ring
+    if !ui.hide_cursor && ui.space_panning && (mp.x > 2.0 || mp.y > 2.0) {
+        let pc = poke_war.rl.rgb(42, 52, 72)
+        poke_war.rl.Raylib.draw_circle_v(move mp, 16.0, move poke_war.rl.rgba(255, 255, 255, 232))
+        poke_war.rl.Raylib.draw_ring(move mp, 14.2, 16.0, 0.0, 360.0, 28, move pc)
+        poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(mp.x - 8.0, mp.y), move poke_war.rl.vec2(mp.x + 8.0, mp.y), 2.0, move pc)
+        poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(mp.x, mp.y - 8.0), move poke_war.rl.vec2(mp.x, mp.y + 8.0), 2.0, move pc)
+        poke_war.rl.Raylib.draw_circle_v(move mp, 2.2, move pc)
+    } else if !ui.hide_cursor && !ui.mouse_over_ui && !ui.show_type_chart && !sim.tb_victory_open && (mp.x > 2.0 || mp.y > 2.0) {
         let wmp = sim.screen_to_world(mp)
         let cursor_col = if ui.eraser_mode || poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_RIGHT) {
             poke_war.rl.rgba(226, 76, 68, 200)
@@ -722,7 +727,7 @@ pub fn UiState.draw(
 
     // Empty-canvas hint
     if sim.units.len() == 0 && sim.terrain.prop_count == 0 {
-        let hint = "Drag to paint  |  Right-drag to erase  |  Space to fight  |  Z zoom  |  H +1,000 Swarm Surge"
+        let hint = "Drag to paint  |  Right-drag to erase  |  Tap Space to fight  |  Hold Space to pan  |  Z zoom"
         let hsz = poke_war.rl.measure_text(ui.font_ui, hint, 15.0, 0.3)
         poke_war.rl.draw_text(ui.font_ui, hint, (vwf - hsz.x) * 0.5, vhf * 0.47, 15.0, 0.3, poke_war.rl.rgb(118, 126, 142))
     }
@@ -816,7 +821,7 @@ pub fn UiState.draw(
     if ui.hovered_btn >= 0 && ui.hovered_btn < 4 {
         let tip = if ui.hovered_btn == 0 { "Eraser (E / Right-drag)" }
             else if ui.hovered_btn == 1 { "Clear Field (C)" }
-            else if ui.hovered_btn == 2 { if sim.paused { "Play (Space)" } else { "Pause (Space)" } }
+            else if ui.hovered_btn == 2 { if sim.paused { "Play (Tap Space)" } else { "Pause (Tap Space)" } }
             else { if audio.muted { "Unmute (M)" } else { "Mute (M)" } }
         let bx = right_x - btn_gap * (3 - ui.hovered_btn).to_f32()
         let sz = poke_war.rl.measure_text(ui.font_ui, tip, 12.0, 0.3)
@@ -879,7 +884,7 @@ pub fn UiState.draw(
     draw_floating_card(layout.dock_rect, 0.24, white, poke_war.rl.rgb(228, 232, 240))
     poke_war.rl.Raylib.draw_rectangle((layout.tabs_box.x + 2.0).to_i32(), (layout.dock_rect.y - 2.0).to_i32(), (layout.tabs_box.width - 4.0).to_i32(), 10, move white)
 
-    for i in 0i32..5i32 {
+    for i in 0i32..poke_war.species.TAB_COUNT {
         let tr = layout.tab_rects[i.to_u64()]
         let is_act = ui.active_tab == i
         let is_hov = ui.hovered_tab == i
@@ -890,9 +895,9 @@ pub fn UiState.draw(
         }
         let tn = poke_war.species.palette_tab_name(i)
         let tf = if is_act { ui.font_bold } else { ui.font_ui }
-        let tsz_v = poke_war.rl.measure_text(tf, tn, 14.5, 0.3)
+        let tsz_v = poke_war.rl.measure_text(tf, tn, 13.5, 0.2)
         let tc = if is_act { poke_war.rl.rgb(28, 32, 42) } else { poke_war.rl.rgb(92, 100, 116) }
-        poke_war.rl.draw_text(tf, tn, tr.x + (tr.width - tsz_v.x) * 0.5, tr.y + (tr.height - tsz_v.y) * 0.5 + 0.5, 14.5, 0.3, tc)
+        poke_war.rl.draw_text(tf, tn, tr.x + (tr.width - tsz_v.x) * 0.5, tr.y + (tr.height - tsz_v.y) * 0.5 + 0.5, 13.5, 0.2, tc)
     }
 
     for i in 0i32..8i32 {

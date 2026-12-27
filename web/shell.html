@@ -86,7 +86,10 @@
     }, true);
     window.addEventListener('mousemove', function(e) { updatePointer(e.clientX, e.clientY); }, true);
     window.addEventListener('mousedown', function(e) { updatePointer(e.clientX, e.clientY); }, true);
-    window.addEventListener('keydown', function() { canvas.focus(); }, { once: true });
+    window.addEventListener('keydown', function(e) {
+      if (e.code === 'Space' || e.key === ' ') e.preventDefault();
+      canvas.focus();
+    });
 
     var Module = {
       canvas: canvas,

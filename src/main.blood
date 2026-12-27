@@ -11,6 +11,10 @@ priv struct App {
 
     dragging: bool
     panning: bool
+    space_down: bool
+    space_panned: bool
+    space_hold_time: f32
+    space_start_screen: poke_war.rl.Vector2
     last_paint_world: poke_war.rl.Vector2
     last_pan_screen: poke_war.rl.Vector2
     dpr: f32
@@ -207,25 +211,67 @@ priv fn update_and_draw_frame(mut app: App) needs { poke_war.rl.Raylib, poke_war
 
         let mp = poke_war.ui.get_mouse()
         let wmp = app.sim.screen_to_world(mp)
+        let frame_dt_raw = poke_war.rl.Raylib.get_frame_time()
+        let frame_dt = if frame_dt_raw > 0.05 { 0.05 } else { frame_dt_raw }
 
-        if poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_MIDDLE) {
-            app.panning = true
+        // Hold Space to pan camera; quick tap Space toggles Play / Pause!
+        let space_now = poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_SPACE)
+        if space_now && !app.space_down {
+            app.space_down = true
+            app.space_panned = false
+            app.space_hold_time = 0.0
+            app.space_start_screen = mp
             app.last_pan_screen = mp
-        } else if poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_MIDDLE) && app.panning {
-            let z = std.f32.max(app.sim.cam_zoom, 0.25)
-            let dx = (app.last_pan_screen.x - mp.x) / z
-            let dy = (app.last_pan_screen.y - mp.y) / z
-            app.sim.pan_camera(dx, dy)
+            app.dragging = false
+        } else if space_now && app.space_down {
+            app.space_hold_time = app.space_hold_time + frame_dt
+            let sdx = mp.x - app.space_start_screen.x
+            let sdy = mp.y - app.space_start_screen.y
+            if (sdx * sdx + sdy * sdy) > 16.0 || poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_LEFT) {
+                app.space_panned = true
+            }
+            if app.space_panned && mp.x > -500.0 && mp.y > -500.0 && app.last_pan_screen.x > -500.0 {
+                let z = std.f32.max(app.sim.cam_zoom, 0.25)
+                let dx = (app.last_pan_screen.x - mp.x) / z
+                let dy = (app.last_pan_screen.y - mp.y) / z
+                app.sim.pan_camera(dx, dy)
+            }
             app.last_pan_screen = mp
+        } else if !space_now && app.space_down {
+            if !app.space_panned && app.space_hold_time < 0.30 && !app.sim.tb_victory_open && !app.ui.show_type_chart {
+                app.sim.toggle_pause()
+                app.audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+            }
+            app.space_down = false
+            app.space_panned = false
+            app.space_hold_time = 0.0
         }
-        if !poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_MIDDLE) { app.panning = false }
+        app.ui.space_panning = app.space_down && (app.space_panned || app.space_hold_time > 0.10)
+
+        if !app.space_down {
+            if poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_MIDDLE) {
+                app.panning = true
+                app.last_pan_screen = mp
+            } else if poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_MIDDLE) && app.panning {
+                let z = std.f32.max(app.sim.cam_zoom, 0.25)
+                let dx = (app.last_pan_screen.x - mp.x) / z
+                let dy = (app.last_pan_screen.y - mp.y) / z
+                app.sim.pan_camera(dx, dy)
+                app.last_pan_screen = mp
+            }
+            if !poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_MIDDLE) { app.panning = false }
+        } else {
+            app.panning = false
+        }
 
         let ldown = poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_LEFT)
         let rdown = poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_RIGHT)
         let lpress = poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_LEFT)
         let rpress = poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_RIGHT)
 
-        if (lpress || rpress) && !app.ui.mouse_over_ui {
+        if app.space_down {
+            app.dragging = false
+        } else if (lpress || rpress) && !app.ui.mouse_over_ui {
             app.dragging = true
             app.last_paint_world = wmp
             paint_at_world(mut app, wmp, rdown)
@@ -249,7 +295,7 @@ priv fn update_and_draw_frame(mut app: App) needs { poke_war.rl.Raylib, poke_war
         }
         if !ldown && !rdown { app.dragging = false }
 
-        app.sim.update(app.cat, mut app.audio, poke_war.rl.Raylib.get_frame_time())
+        app.sim.update(app.cat, mut app.audio, frame_dt_raw)
     }
 
     poke_war.rl.Raylib.begin_drawing()
@@ -335,6 +381,8 @@ pub fn main() {
         let app = App {
             sim, ui, cat, audio,
             dragging: false, panning: false,
+            space_down: false, space_panned: false, space_hold_time: 0.0,
+            space_start_screen: poke_war.rl.vec2(0.0, 0.0),
             last_paint_world: poke_war.rl.vec2(0.0, 0.0),
             last_pan_screen: poke_war.rl.vec2(0.0, 0.0),
             dpr, phys_w: init_w, phys_h: init_h,
