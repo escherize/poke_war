@@ -1,0 +1,36 @@
+Package {
+    name: "poke_war"
+    entry: "poke_war.main"
+    ffi: Ffi {
+        symbols: [
+            "SetConfigFlags", "InitWindow", "CloseWindow", "WindowShouldClose",
+            "SetTargetFPS", "GetScreenWidth", "GetScreenHeight", "SetWindowSize",
+            "GetFrameTime", "GetTime", "TakeScreenshot",
+            "BeginDrawing", "EndDrawing", "ClearBackground", "BeginMode2D", "EndMode2D",
+            "IsMouseButtonPressed", "IsMouseButtonDown", "IsMouseButtonReleased",
+            "GetMouseWheelMove", "GetMousePosition", "IsKeyPressed", "IsKeyDown",
+            "CheckCollisionPointRec", "CheckCollisionPointCircle",
+            "DrawPixel", "DrawLine", "DrawLineEx", "DrawCircle", "DrawCircleV", "DrawCircleSector",
+            "DrawCircleLines", "DrawCircleLinesV", "DrawEllipse", "DrawEllipseLines", "DrawRing",
+            "DrawRectangle", "DrawRectangleRec", "DrawRectangleLinesEx", "DrawRectangleGradientH",
+            "DrawRectangleRounded", "DrawRectangleRoundedLinesEx", "DrawTriangle",
+            "FileExists", "LoadImage", "UnloadImage", "GenImageColor",
+            "LoadImageColors", "UnloadImageColors",
+            "LoadTextureFromImage", "UnloadTexture", "UpdateTexture", "SetTextureFilter",
+            "DrawTexture", "DrawTextureEx", "DrawTexturePro",
+            "LoadFontEx", "UnloadFont", "DrawTextEx", "MeasureTextEx", "GetFontDefault",
+            "InitAudioDevice", "CloseAudioDevice", "IsAudioDeviceReady",
+            "UnloadSound", "PlaySound", "SetSoundVolume", "SetSoundPitch",
+            "pw_is_web", "pw_get_inner_w", "pw_get_inner_h", "pw_get_dpr",
+            "pw_get_mouse_x", "pw_get_mouse_y", "pw_set_canvas_css",
+            "pw_yield_frame", "pw_time_seed", "pw_load_sound_pcm"
+        ]
+        macos: Link {
+            c_sources: ["platform/bridge_native.c"]
+            include_dirs: ["third_party/raylib-5.5/src"]
+            lib_dirs: ["build/raylib_native"]
+            libs: ["raylib"]
+            frameworks: ["CoreVideo", "IOKit", "Cocoa", "GLUT", "OpenGL"]
+        }
+    }
+}

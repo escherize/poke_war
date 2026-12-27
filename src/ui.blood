@@ -1,0 +1,1050 @@
+namespace poke_war.ui
+
+// Faithful neal.fun/battle-draw UI & Interactive Modals in pure Blood
+
+pub struct UiState {
+    font_ui: poke_war.rl.Font
+    font_bold: poke_war.rl.Font
+    font_title: poke_war.rl.Font
+    fonts_loaded: bool
+
+    active_tab: i32
+    selected_species: i32
+    selected_terrain: i32
+    eraser_mode: bool
+    ui_hidden: bool
+    show_type_chart: bool
+
+    brush_radius: f32
+    team_toggle_anim: f32
+
+    hovered_tab: i32
+    hovered_slot: i32
+    hovered_btn: i32
+
+    mouse_over_ui: bool
+    hide_cursor: bool
+}
+
+pub fn get_mouse() -> poke_war.rl.Vector2 needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    if poke_war.rl.Platform.is_web() != 0 {
+        let mx = poke_war.rl.Platform.get_mouse_x()
+        let my = poke_war.rl.Platform.get_mouse_y()
+        if mx > -500.0 && my > -500.0 {
+            return poke_war.rl.vec2(mx, my)
+        }
+        return poke_war.rl.vec2(-1000.0, -1000.0)
+    }
+    poke_war.rl.Raylib.get_mouse_position()
+}
+
+priv fn draw_floating_card(r: poke_war.rl.Rectangle, roundness: f32, fill: poke_war.rl.Color, border: poke_war.rl.Color) needs { poke_war.rl.Raylib } {
+    let s1 = poke_war.rl.rect(r.x, r.y + 4.0, r.width, r.height)
+    let s2 = poke_war.rl.rect(r.x, r.y + 2.0, r.width, r.height)
+    poke_war.rl.Raylib.draw_rectangle_rounded(move s1, roundness, 12, move poke_war.rl.rgba(18, 24, 38, 13))
+    poke_war.rl.Raylib.draw_rectangle_rounded(move s2, roundness, 12, move poke_war.rl.rgba(18, 24, 38, 16))
+    poke_war.rl.Raylib.draw_rectangle_rounded(move r, roundness, 12, move fill)
+    poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move r, roundness, 12, 1.2, move border)
+}
+
+priv fn draw_floating_circle_btn(c: poke_war.rl.Vector2, radius: f32, active: bool, hovered: bool) needs { poke_war.rl.Raylib } {
+    poke_war.rl.Raylib.draw_circle(c.x.to_i32(), (c.y + 3.5).to_i32(), radius + 1.0, move poke_war.rl.rgba(18, 24, 38, 14))
+    poke_war.rl.Raylib.draw_circle(c.x.to_i32(), (c.y + 1.5).to_i32(), radius + 0.5, move poke_war.rl.rgba(18, 24, 38, 16))
+    let fill = if active { poke_war.rl.rgb(236, 241, 249) }
+        else if hovered { poke_war.rl.rgb(248, 250, 253) }
+        else { poke_war.rl.rgb(255, 255, 255) }
+    let border = if active { poke_war.rl.rgb(166, 178, 198) }
+        else if hovered { poke_war.rl.rgb(196, 204, 218) }
+        else { poke_war.rl.rgb(228, 232, 238) }
+    poke_war.rl.Raylib.draw_circle_v(move c, radius, move fill)
+    poke_war.rl.Raylib.draw_ring(move c, radius - 1.25, radius, 0.0, 360.0, 36, move border)
+}
+
+priv fn draw_icon_eraser(c: poke_war.rl.Vector2, col: poke_war.rl.Color) needs { poke_war.rl.Raylib } {
+    let p0 = poke_war.rl.vec2(c.x - 8.0, c.y + 2.0)
+    let p1 = poke_war.rl.vec2(c.x + 1.0, c.y - 7.0)
+    let p2 = poke_war.rl.vec2(c.x + 8.0, c.y)
+    let p3 = poke_war.rl.vec2(c.x - 1.0, c.y + 9.0)
+    poke_war.rl.Raylib.draw_line_ex(move p0, move p1, 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move p1, move p2, 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move p2, move p3, 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move p3, move p0, 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 3.5, c.y - 2.5), move poke_war.rl.vec2(c.x + 3.5, c.y + 4.5), 2.0, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 6.0, c.y + 9.0), move poke_war.rl.vec2(c.x + 8.0, c.y + 9.0), 2.2, move col)
+}
+
+priv fn draw_icon_broom(c: poke_war.rl.Vector2, col: poke_war.rl.Color) needs { poke_war.rl.Raylib } {
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x + 7.5, c.y - 8.0), move poke_war.rl.vec2(c.x - 0.5, c.y), 2.4, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 0.5, c.y - 1.0), move poke_war.rl.vec2(c.x - 8.5, c.y + 4.5), 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 8.5, c.y + 4.5), move poke_war.rl.vec2(c.x + 2.5, c.y + 9.0), 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x + 2.5, c.y + 9.0), move poke_war.rl.vec2(c.x - 0.5, c.y - 1.0), 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 4.5, c.y + 2.0), move poke_war.rl.vec2(c.x + 1.0, c.y + 4.8), 2.0, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 5.5, c.y + 6.0), move poke_war.rl.vec2(c.x - 2.5, c.y + 3.2), 1.9, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 1.8, c.y + 7.8), move poke_war.rl.vec2(c.x + 0.5, c.y + 4.5), 1.9, move col)
+}
+
+priv fn draw_icon_play_pause(c: poke_war.rl.Vector2, paused: bool, col: poke_war.rl.Color) needs { poke_war.rl.Raylib } {
+    if paused {
+        let p1 = poke_war.rl.vec2(c.x - 5.0, c.y - 8.0)
+        let p2 = poke_war.rl.vec2(c.x - 5.0, c.y + 8.0)
+        let p3 = poke_war.rl.vec2(c.x + 8.0, c.y)
+        poke_war.rl.Raylib.draw_line_ex(move p1, move p2, 2.3, move col)
+        poke_war.rl.Raylib.draw_line_ex(move p2, move p3, 2.3, move col)
+        poke_war.rl.Raylib.draw_line_ex(move p3, move p1, 2.3, move col)
+    } else {
+        poke_war.rl.Raylib.draw_rectangle_rounded(move poke_war.rl.rect(c.x - 6.0, c.y - 7.5, 4.4, 15.0), 0.35, 4, move col)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move poke_war.rl.rect(c.x + 1.8, c.y - 7.5, 4.4, 15.0), 0.35, 4, move col)
+    }
+}
+
+priv fn draw_icon_sound(c: poke_war.rl.Vector2, muted: bool, col: poke_war.rl.Color) needs { poke_war.rl.Raylib } {
+    poke_war.rl.Raylib.draw_rectangle_rounded(move poke_war.rl.rect(c.x - 8.0, c.y - 3.5, 4.5, 7.0), 0.25, 4, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x - 3.5, c.y - 3.5), move poke_war.rl.vec2(c.x + 1.5, c.y - 7.5), 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x + 1.5, c.y - 7.5), move poke_war.rl.vec2(c.x + 1.5, c.y + 7.5), 2.2, move col)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x + 1.5, c.y + 7.5), move poke_war.rl.vec2(c.x - 3.5, c.y + 3.5), 2.2, move col)
+    if !muted {
+        let rc = poke_war.rl.vec2(c.x + 2.5, c.y)
+        poke_war.rl.Raylib.draw_ring(move rc, 3.6, 5.4, -48.0, 48.0, 12, move col)
+        poke_war.rl.Raylib.draw_ring(move rc, 6.8, 8.6, -52.0, 52.0, 12, move col)
+    } else {
+        let red = poke_war.rl.rgb(226, 68, 58)
+        poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x + 4.0, c.y - 4.0), move poke_war.rl.vec2(c.x + 10.0, c.y + 4.0), 2.2, move red)
+        poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(c.x + 10.0, c.y - 4.0), move poke_war.rl.vec2(c.x + 4.0, c.y + 4.0), 2.2, move red)
+    }
+}
+
+priv fn draw_mini_pokeball(c: poke_war.rl.Vector2, r: f32) needs { poke_war.rl.Raylib } {
+    let dark = poke_war.rl.rgb(28, 30, 38)
+    let white = poke_war.rl.rgb(255, 255, 255)
+    poke_war.rl.Raylib.draw_circle_sector(move c, r, 180.0, 360.0, 24, move poke_war.rl.rgb(236, 64, 52))
+    poke_war.rl.Raylib.draw_circle_sector(move c, r, 0.0, 180.0, 24, move white)
+    poke_war.rl.Raylib.draw_circle((c.x - r * 0.35).to_i32(), (c.y - r * 0.42).to_i32(), r * 0.20, move poke_war.rl.rgba(255, 168, 152, 210))
+    poke_war.rl.Raylib.draw_ring(move c, r - 2.4, r + 0.6, 0.0, 360.0, 28, move dark)
+    poke_war.rl.Raylib.draw_rectangle((c.x - r).to_i32(), (c.y - 2.0).to_i32(), (r * 2.0).to_i32(), 4, move dark)
+    poke_war.rl.Raylib.draw_circle_v(move c, r * 0.36, move dark)
+    poke_war.rl.Raylib.draw_circle_v(move c, r * 0.21, move white)
+}
+
+priv fn draw_outlined_display(
+    f: poke_war.rl.Font, text: str, x: f32, y: f32, sz: f32, spacing: f32,
+    fill: poke_war.rl.Color, outline: poke_war.rl.Color, stroke: f32
+) needs { poke_war.rl.Raylib } {
+    let oxs: [f32; 8] = [-stroke, stroke, 0.0, 0.0, -stroke * 0.72, stroke * 0.72, -stroke * 0.72, stroke * 0.72]
+    let oys: [f32; 8] = [0.0, 0.0, -stroke, stroke, -stroke * 0.72, -stroke * 0.72, stroke * 0.72, stroke * 0.72]
+    for k in 0..8 {
+        poke_war.rl.draw_text(f, text, x + oxs[k], y + oys[k], sz, spacing, outline)
+    }
+    poke_war.rl.draw_text(f, text, x, y + stroke * 1.15, sz, spacing, outline)
+    poke_war.rl.draw_text(f, text, x, y, sz, spacing, fill)
+}
+
+priv fn draw_type_pill(f: poke_war.rl.Font, t: i32, x: f32, y: f32) needs { poke_war.rl.Raylib } {
+    let label = poke_war.types.type_short(t)
+    let bg = poke_war.types.type_color(t)
+    let bd = poke_war.types.type_dark_color(t)
+    let w: f32 = 38.0
+    let h: f32 = 18.0
+    let r = poke_war.rl.rect(x, y, w, h)
+    poke_war.rl.Raylib.draw_rectangle_rounded(move r, 0.45, 6, move bg)
+    poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move r, 0.45, 6, 1.0, move bd)
+    let sz = poke_war.rl.measure_text(f, label, 11.0, 0.5)
+    poke_war.rl.draw_text(f, label, x + (w - sz.x) * 0.5, y + (h - sz.y) * 0.5, 11.0, 0.5, poke_war.rl.rgb(255, 255, 255))
+}
+
+priv fn load_font_safe(path: str, size: i32) -> poke_war.rl.Font needs { poke_war.rl.Raylib } {
+    let pb = poke_war.rl.cbytes(path)
+    if poke_war.rl.Raylib.file_exists(pb) {
+        let f = poke_war.rl.Raylib.load_font_ex(pb, size, .None, 0)
+        if f.texture.id > 0u32 {
+            let t = f.texture
+            poke_war.rl.Raylib.set_texture_filter(move t, poke_war.rl.TEXTURE_FILTER_BILINEAR)
+        }
+        return f
+    }
+    poke_war.rl.Raylib.get_font_default()
+}
+
+pub fn UiState.init(font_dir: str) -> UiState needs { poke_war.rl.Raylib } {
+    let font_ui = load_font_safe("$font_dir/Nunito-SemiBold.ttf", 48)
+    let font_bold = load_font_safe("$font_dir/Nunito-ExtraBold.ttf", 48)
+    let font_title = load_font_safe("$font_dir/Bungee-Regular.ttf", 64)
+    UiState {
+        font_ui, font_bold, font_title, fonts_loaded: true,
+        active_tab: poke_war.species.TAB_STARTERS,
+        selected_species: 0,
+        selected_terrain: poke_war.terrain.TERRAIN_TOOL_WATER,
+        eraser_mode: false, ui_hidden: false, show_type_chart: false,
+        brush_radius: 28.0, team_toggle_anim: 0.0,
+        hovered_tab: -1, hovered_slot: -1, hovered_btn: -1,
+        mouse_over_ui: false, hide_cursor: false,
+    }
+}
+
+pub fn UiState.unload(mut ui: UiState) needs { poke_war.rl.Raylib } {
+    if !ui.fonts_loaded { return }
+    let def_id = poke_war.rl.Raylib.get_font_default().texture.id
+    if ui.font_ui.texture.id != def_id { let f = ui.font_ui; poke_war.rl.Raylib.unload_font(move f) }
+    if ui.font_bold.texture.id != def_id { let f = ui.font_bold; poke_war.rl.Raylib.unload_font(move f) }
+    if ui.font_title.texture.id != def_id { let f = ui.font_title; poke_war.rl.Raylib.unload_font(move f) }
+    ui.fonts_loaded = false
+}
+
+priv struct DockLayout {
+    dock_rect: poke_war.rl.Rectangle
+    tabs_box: poke_war.rl.Rectangle
+    tab_rects: Vec<poke_war.rl.Rectangle>
+    slot_rects: Vec<poke_war.rl.Rectangle>
+}
+
+priv fn compute_dock_layout(vw: i32, vh: i32) -> DockLayout {
+    let slot_sz: f32 = 56.0
+    let gap: f32 = 8.0
+    let pad_x: f32 = 12.0
+    let pad_y: f32 = 10.0
+    let dock_w = pad_x * 2.0 + 8.0 * slot_sz + 7.0 * gap
+    let dock_h = slot_sz + pad_y * 2.0
+    let dock_x = (vw.to_f32() - dock_w) * 0.5
+    let dock_y = vh.to_f32() - dock_h - 18.0
+    let dock_rect = poke_war.rl.rect(dock_x, dock_y, dock_w, dock_h)
+
+    let tab_h: f32 = 35.0
+    let tws: [f32; 5] = [86.0, 68.0, 78.0, 78.0, 80.0]
+    let total_tw: f32 = 16.0 + 86.0 + 68.0 + 78.0 + 78.0 + 80.0
+    let tabs_box = poke_war.rl.rect(dock_x + 4.0, dock_y - tab_h + 6.0, total_tw, tab_h)
+
+    let tab_rects = Vec.with_capacity<poke_war.rl.Rectangle>(5)
+    let tx = tabs_box.x + 8.0
+    for i in 0..5 {
+        tab_rects.push(poke_war.rl.rect(tx, tabs_box.y + 4.0, tws[i], tab_h - 9.0))
+        tx = tx + tws[i]
+    }
+    let slot_rects = Vec.with_capacity<poke_war.rl.Rectangle>(8)
+    for i in 0i32..8i32 {
+        slot_rects.push(poke_war.rl.rect(dock_x + pad_x + i.to_f32() * (slot_sz + gap), dock_y + pad_y, slot_sz, slot_sz))
+    }
+    DockLayout { dock_rect, tabs_box, tab_rects, slot_rects }
+}
+
+pub fn UiState.update_and_handle(
+    mut ui: UiState, mut sim: poke_war.sim.BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank
+) needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    let dt_raw = poke_war.rl.Raylib.get_frame_time()
+    let dt = if dt_raw > 0.05 { 0.05 } else { dt_raw }
+    let target_anim: f32 = if sim.team_battle { 1.0 } else { 0.0 }
+    ui.team_toggle_anim = ui.team_toggle_anim + (target_anim - ui.team_toggle_anim) * std.f32.min(1.0, dt * 14.0)
+
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_SPACE) && !sim.tb_victory_open {
+        sim.toggle_pause()
+        audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_C) {
+        sim.clear()
+        audio.play(poke_war.audio.SFX_CLEAR, 0.05)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_E) {
+        ui.eraser_mode = !ui.eraser_mode
+        audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_M) {
+        audio.muted = !audio.muted
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_TAB) {
+        ui.ui_hidden = !ui.ui_hidden
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_T) {
+        ui.show_type_chart = !ui.show_type_chart
+        audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_Z) {
+        sim.set_zoom(if sim.target_zoom > 0.72 { 0.48 } else { 1.0 })
+        audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_H) {
+        sim.swarm_surge(cat, mut audio, 1000)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_EQUAL) || poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_KP_ADD) {
+        sim.set_zoom(sim.target_zoom * 1.18)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_MINUS) || poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_KP_SUBTRACT) {
+        sim.set_zoom(sim.target_zoom * 0.85)
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_ZERO) {
+        sim.reset_camera()
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_ESCAPE) {
+        if sim.tb_victory_open { sim.tb_victory_open = false }
+        else if ui.show_type_chart { ui.show_type_chart = false }
+    }
+
+    let pan_spd = (540.0 / std.f32.max(sim.cam_zoom, 0.35)) * dt
+    let pan_x: f32 = 0.0
+    let pan_y: f32 = 0.0
+    if poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_A) || poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_LEFT) { pan_x = pan_x - pan_spd }
+    if poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_D) || poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_RIGHT) { pan_x = pan_x + pan_spd }
+    if poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_W) || poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_UP) { pan_y = pan_y - pan_spd }
+    if poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_S) || poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_DOWN) { pan_y = pan_y + pan_spd }
+    if pan_x != 0.0 || pan_y != 0.0 { sim.pan_camera(pan_x, pan_y) }
+
+    let wheel = poke_war.rl.Raylib.get_mouse_wheel_move()
+    if wheel != 0.0 {
+        if poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_LEFT_ALT) || poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_RIGHT_ALT) || poke_war.rl.Raylib.is_key_down(poke_war.rl.KEY_LEFT_CONTROL) {
+            sim.set_zoom(sim.target_zoom * (1.0 + wheel * 0.12))
+        } else {
+            ui.brush_radius = ui.brush_radius + wheel * 6.0
+        }
+    }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_RIGHT_BRACKET) { ui.brush_radius = ui.brush_radius + 12.0 }
+    if poke_war.rl.Raylib.is_key_pressed(poke_war.rl.KEY_LEFT_BRACKET) { ui.brush_radius = ui.brush_radius - 12.0 }
+    ui.brush_radius = std.f32.clamp(ui.brush_radius, 12.0, 160.0)
+
+    let mp = get_mouse()
+    let vw = sim.view_w
+    let vh = sim.view_h
+    let vwf = vw.to_f32()
+    let vhf = vh.to_f32()
+    ui.mouse_over_ui = false
+    ui.hovered_tab = -1
+    ui.hovered_slot = -1
+    ui.hovered_btn = -1
+
+    let lclick = poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_LEFT)
+
+    if sim.tb_victory_open {
+        ui.mouse_over_ui = true
+        let modal = poke_war.rl.rect(vwf * 0.5 - 330.0, vhf * 0.5 - 280.0, 660.0, 560.0)
+        let close_c = poke_war.rl.vec2(modal.x + modal.width - 34.0, modal.y + 34.0)
+        if lclick && (!poke_war.rl.point_in_rect(mp, modal) || poke_war.rl.point_in_circle(mp, close_c, 22.0)) {
+            sim.tb_victory_open = false
+            audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+        }
+        return
+    }
+
+    if ui.show_type_chart {
+        ui.mouse_over_ui = true
+        let modal = poke_war.rl.rect(vwf * 0.5 - 335.0, vhf * 0.5 - 258.0, 670.0, 516.0)
+        let close_btn = poke_war.rl.rect(modal.x + modal.width - 38.0, modal.y + 14.0, 26.0, 26.0)
+        if lclick && (!poke_war.rl.point_in_rect(mp, modal) || poke_war.rl.point_in_rect(mp, close_btn)) {
+            ui.show_type_chart = false
+            audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+        }
+        return
+    }
+
+    if ui.ui_hidden { return }
+
+    // 1. Top-Right 4 Circular Buttons
+    let btn_r: f32 = 22.0
+    let btn_y: f32 = 40.0
+    let btn_gap: f32 = 56.0
+    let right_x = vwf - 42.0
+    for i in 0i32..4i32 {
+        let bx = right_x - btn_gap * (3 - i).to_f32()
+        if poke_war.rl.point_in_circle(mp, poke_war.rl.vec2(bx, btn_y), btn_r + 3.0) {
+            ui.mouse_over_ui = true
+            ui.hovered_btn = i
+            if lclick {
+                if i == 0 { ui.eraser_mode = !ui.eraser_mode; audio.play(poke_war.audio.SFX_UI_CLICK, 0.05) }
+                else if i == 1 { sim.clear(); audio.play(poke_war.audio.SFX_CLEAR, 0.05) }
+                else if i == 2 { sim.toggle_pause(); audio.play(poke_war.audio.SFX_UI_CLICK, 0.05) }
+                else if i == 3 { audio.muted = !audio.muted }
+            }
+        }
+    }
+
+    // Status pill
+    if poke_war.rl.point_in_rect(mp, poke_war.rl.rect(vwf * 0.5 - 76.0, 64.0, 152.0, 30.0)) {
+        ui.mouse_over_ui = true
+        if lclick {
+            sim.toggle_pause()
+            audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+        }
+    }
+
+    // 2. Bottom-Center Tabbed Palette Dock
+    let layout = compute_dock_layout(vw, vh)
+    if poke_war.rl.point_in_rect(mp, layout.dock_rect) || poke_war.rl.point_in_rect(mp, layout.tabs_box) {
+        ui.mouse_over_ui = true
+    }
+    for i in 0i32..5i32 {
+        if poke_war.rl.point_in_rect(mp, layout.tab_rects[i.to_u64()]) {
+            ui.hovered_tab = i
+            if lclick {
+                ui.active_tab = i
+                ui.eraser_mode = false
+                if ui.active_tab != poke_war.species.TAB_TERRAIN {
+                    let idx = cat.index_in_tab(ui.active_tab, 0)
+                    if idx >= 0 { ui.selected_species = idx }
+                }
+                audio.play(poke_war.audio.SFX_UI_CLICK, 0.06)
+            }
+        }
+    }
+    for i in 0i32..8i32 {
+        if poke_war.rl.point_in_rect(mp, layout.slot_rects[i.to_u64()]) {
+            ui.hovered_slot = i
+            if lclick {
+                ui.eraser_mode = false
+                if ui.active_tab == poke_war.species.TAB_TERRAIN {
+                    ui.selected_terrain = i
+                } else {
+                    let idx = cat.index_in_tab(ui.active_tab, i)
+                    if idx >= 0 { ui.selected_species = idx }
+                }
+                audio.play(poke_war.audio.SFX_UI_CLICK, 0.08)
+            }
+        }
+    }
+
+    // 3. Bottom-Right Controls
+    if poke_war.rl.point_in_rect(mp, poke_war.rl.rect(vwf - 178.0, vhf - 60.0, 158.0, 40.0)) {
+        ui.mouse_over_ui = true
+        if lclick {
+            sim.set_team_battle(!sim.team_battle)
+            audio.play(poke_war.audio.SFX_UI_CLICK, 0.06)
+        }
+    }
+    if poke_war.rl.point_in_circle(mp, poke_war.rl.vec2(vwf - 208.0, vhf - 40.0), 19.0) {
+        ui.mouse_over_ui = true
+        ui.hovered_btn = 4
+        if lclick {
+            ui.show_type_chart = !ui.show_type_chart
+            audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+        }
+    }
+    if poke_war.rl.point_in_circle(mp, poke_war.rl.vec2(vwf - 252.0, vhf - 40.0), 19.0) {
+        ui.mouse_over_ui = true
+        ui.hovered_btn = 5
+        if lclick {
+            sim.set_zoom(if sim.target_zoom > 0.72 { 0.48 } else { 1.0 })
+            audio.play(poke_war.audio.SFX_UI_CLICK, 0.05)
+        }
+    }
+
+    // 4. Bottom-Left Roster Card guard
+    if sim.roster.len() > 0 {
+        let rows = if sim.roster.len() > 8 { 8i32 } else { sim.roster.len().to_i32() }
+        let rh = 20.0 + rows.to_f32() * 30.0 + (if sim.roster.len() > 8 { 18.0 } else { 0.0 })
+        if poke_war.rl.point_in_rect(mp, poke_war.rl.rect(20.0, vhf - rh - 18.0, 194.0, rh)) {
+            ui.mouse_over_ui = true
+        }
+    }
+}
+
+// ==================== TYPE CHART MODAL ====================
+
+priv fn draw_type_chart_modal(ui: UiState, vw: i32, vh: i32) needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    poke_war.rl.Raylib.draw_rectangle(0, 0, vw, vh, move poke_war.rl.rgba(20, 24, 34, 115))
+    let modal = poke_war.rl.rect(vw.to_f32() * 0.5 - 335.0, vh.to_f32() * 0.5 - 258.0, 670.0, 516.0)
+    draw_floating_card(modal, 0.04, poke_war.rl.rgb(255, 255, 255), poke_war.rl.rgb(222, 226, 236))
+
+    let ink = poke_war.rl.rgb(34, 38, 48)
+    poke_war.rl.draw_text(ui.font_bold, "POKEMON FIRERED TYPE CHART (GEN III)", modal.x + 22.0, modal.y + 16.0, 18.0, 0.5, ink)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(modal.x + 61.5, modal.y + 15.0), move poke_war.rl.vec2(modal.x + 66.0, modal.y + 12.2), 2.0, move ink)
+    poke_war.rl.draw_text(ui.font_ui, "Rows = Attacking Type   |   Cols = Defending Type   |   STAB = 1.5x",
+                          modal.x + 22.0, modal.y + 40.0, 13.0, 0.3, poke_war.rl.rgb(112, 120, 136))
+
+    let close_btn = poke_war.rl.rect(modal.x + modal.width - 38.0, modal.y + 14.0, 26.0, 26.0)
+    poke_war.rl.Raylib.draw_rectangle_rounded(move close_btn, 0.5, 8, move poke_war.rl.rgb(242, 244, 248))
+    poke_war.rl.draw_text(ui.font_bold, "X", close_btn.x + 8.0, close_btn.y + 5.0, 15.0, 0.5, poke_war.rl.rgb(78, 84, 98))
+
+    let gx = modal.x + 64.0
+    let gy = modal.y + 88.0
+    let cell: f32 = 34.0
+    let ch: f32 = 22.0
+    let tc_cnt = poke_war.types.TYPE_COUNT
+    let mp = get_mouse()
+    let hov_r = -1i32
+    let hov_c = -1i32
+    if mp.x >= gx && mp.x < gx + tc_cnt.to_f32() * cell && mp.y >= gy && mp.y < gy + tc_cnt.to_f32() * ch {
+        hov_c = ((mp.x - gx) / cell).to_i32()
+        hov_r = ((mp.y - gy) / ch).to_i32()
+    }
+
+    let white = poke_war.rl.rgb(255, 255, 255)
+    for c in 0i32..tc_cnt {
+        let x = gx + c.to_f32() * cell
+        let hr = poke_war.rl.rect(x + 1.0, gy - 21.0, cell - 2.0, 18.0)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move hr, 0.35, 4, move poke_war.types.type_color(c))
+        if c == hov_c {
+            poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move hr, 0.35, 4, 2.0, move poke_war.rl.rgb(32, 36, 46))
+        }
+        let sh = poke_war.types.type_short(c)
+        let sz = poke_war.rl.measure_text(ui.font_bold, sh, 10.5, 0.2)
+        poke_war.rl.draw_text(ui.font_bold, sh, x + (cell - sz.x) * 0.5, gy - 17.5, 10.5, 0.2, white)
+    }
+
+    for r in 0i32..tc_cnt {
+        let y = gy + r.to_f32() * ch
+        let rr = poke_war.rl.rect(modal.x + 18.0, y + 1.0, 42.0, ch - 2.0)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move rr, 0.35, 4, move poke_war.types.type_color(r))
+        if r == hov_r {
+            poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move rr, 0.35, 4, 2.0, move poke_war.rl.rgb(32, 36, 46))
+        }
+        let rsh = poke_war.types.type_short(r)
+        let rsz = poke_war.rl.measure_text(ui.font_bold, rsh, 10.5, 0.2)
+        poke_war.rl.draw_text(ui.font_bold, rsh, modal.x + 18.0 + (42.0 - rsz.x) * 0.5, y + 5.0, 10.5, 0.2, white)
+
+        for c in 0i32..tc_cnt {
+            let x = gx + c.to_f32() * cell
+            let m = poke_war.types.single_multiplier(r, c)
+            let in_cross = r == hov_r || c == hov_c
+            let bg = if m > 1.5 { poke_war.rl.rgb(220, 248, 224) }
+                else if m < 0.1 { poke_war.rl.rgb(40, 44, 54) }
+                else if m < 0.9 { poke_war.rl.rgb(254, 232, 232) }
+                else if in_cross { poke_war.rl.rgb(236, 241, 250) }
+                else { poke_war.rl.rgb(250, 251, 253) }
+            let fg = if m > 1.5 { poke_war.rl.rgb(28, 142, 50) }
+                else if m < 0.1 { poke_war.rl.rgb(240, 244, 252) }
+                else if m < 0.9 { poke_war.rl.rgb(204, 58, 54) }
+                else { poke_war.rl.rgb(180, 186, 198) }
+            let txt = if m > 1.5 { "2x" } else if m < 0.1 { "0" } else if m < 0.9 { "1/2" } else { "" }
+            let cr = poke_war.rl.rect(x + 1.0, y + 1.0, cell - 2.0, ch - 2.0)
+            poke_war.rl.Raylib.draw_rectangle_rounded(move cr, 0.22, 4, move bg)
+            let exact = r == hov_r && c == hov_c
+            poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(
+                move cr, 0.22, 4, if exact { 1.8 } else { 0.8 },
+                move (if exact { poke_war.rl.rgb(52, 62, 82) } else { poke_war.rl.rgb(236, 240, 246) })
+            )
+            if !txt.is_empty() {
+                let sz = poke_war.rl.measure_text(ui.font_bold, txt, 11.0, 0.2)
+                poke_war.rl.draw_text(ui.font_bold, txt, x + (cell - sz.x) * 0.5, y + (ch - sz.y) * 0.5, 11.0, 0.2, fg)
+            }
+        }
+    }
+    poke_war.rl.draw_text(ui.font_ui, "Green 2x = Super Effective   |   Red 1/2 = Not Very Effective   |   Dark 0 = Immune   |   Press T or click outside to close",
+                          modal.x + 22.0, modal.y + modal.height - 28.0, 12.0, 0.2, poke_war.rl.rgb(110, 118, 132))
+}
+
+// ==================== TEAM BATTLE VICTORY MODAL ====================
+
+priv fn draw_team_card(
+    ui: UiState, sim: poke_war.sim.BattleSim, cat: poke_war.species.SpeciesCatalog,
+    r: poke_war.rl.Rectangle, team: u8, is_winner: bool
+) needs { poke_war.rl.Raylib } {
+    let win_bg = if team == poke_war.sim.TEAM_RED { poke_war.rl.rgb(236, 68, 60) } else { poke_war.rl.rgb(56, 112, 242) }
+    let white = poke_war.rl.rgb(255, 255, 255)
+    let bg = if is_winner { win_bg } else { white }
+    let bd = if is_winner { win_bg } else { poke_war.rl.rgb(230, 234, 242) }
+    let title_c = if is_winner { white } else { poke_war.rl.rgb(36, 40, 50) }
+    let muted_c = if is_winner { poke_war.rl.rgba(235, 242, 255, 225) } else { poke_war.rl.rgb(114, 122, 138) }
+
+    draw_floating_card(r, 0.08, bg, bd)
+    let hdr = if team == poke_war.sim.TEAM_RED { "RED TEAM" } else { "BLUE TEAM" }
+    poke_war.rl.draw_text(ui.font_bold, hdr, r.x + 18.0, r.y + 16.0, 14.0, 0.8, title_c)
+
+    if is_winner {
+        let wp = poke_war.rl.rect(r.x + r.width - 86.0, r.y + 13.0, 68.0, 22.0)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move wp, 0.9, 8, move white)
+        let wsz = poke_war.rl.measure_text(ui.font_bold, "WINNER", 11.5, 0.7)
+        poke_war.rl.draw_text(ui.font_bold, "WINNER", wp.x + (wp.width - wsz.x) * 0.5, wp.y + (wp.height - wsz.y) * 0.5, 11.5, 0.7, win_bg)
+    }
+
+    let cur = Vec.filled<i32>(32, 0)
+    for i in 0..sim.units.len() {
+        if !sim.units[i].fainting && sim.units[i].team == team {
+            let sid = sim.units[i].species_id.to_u64()
+            cur[sid] = cur[sid] + 1
+        }
+    }
+
+    let row_y = r.y + 42.0
+    let shown = 0i32
+    for s in 0..32u64 {
+        if shown >= 4 { break }
+        let st_c = if team == poke_war.sim.TEAM_RED { sim.tb_start_red[s] } else { sim.tb_start_blue[s] }
+        let en_c = cur[s]
+        if st_c == 0 && en_c == 0 { continue }
+        let spr = cat.sprites[s]
+        if spr.loaded {
+            let fit: f32 = 20.0
+            let sc = std.f32.min(fit / spr.trim_w.to_f32(), fit / spr.trim_h.to_f32())
+            let dw = std.f32.round(spr.trim_w.to_f32() * sc)
+            let dh = std.f32.round(spr.trim_h.to_f32() * sc)
+            let src = poke_war.rl.rect(spr.trim_x.to_f32(), spr.trim_y.to_f32(), spr.trim_w.to_f32(), spr.trim_h.to_f32())
+            let dst = poke_war.rl.rect(std.f32.floor(r.x + 16.0 + (fit - dw) * 0.5), std.f32.floor(row_y + (22.0 - dh) * 0.5), dw, dh)
+            let tex = spr.tex
+            poke_war.rl.Raylib.draw_texture_pro(move tex, move src, move dst, move poke_war.rl.vec2(0.0, 0.0), 0.0, move white)
+        }
+        poke_war.rl.draw_text(ui.font_ui, cat.defs[s].name, r.x + 44.0, row_y + 3.0, 14.5, 0.3, title_c)
+        let nbuf = "$st_c -> $en_c"
+        let nsz = poke_war.rl.measure_text(ui.font_bold, nbuf, 14.5, 0.3)
+        poke_war.rl.draw_text(ui.font_bold, nbuf, r.x + r.width - nsz.x - 18.0, row_y + 3.0, 14.5, 0.3, title_c)
+        row_y = row_y + 24.5
+        shown = shown + 1
+    }
+
+    let div_y = r.y + r.height - 38.0
+    let div_col = if is_winner { poke_war.rl.rgba(255, 255, 255, 80) } else { poke_war.rl.rgb(230, 234, 242) }
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(r.x + 16.0, div_y), move poke_war.rl.vec2(r.x + r.width - 16.0, div_y), 1.0, move div_col)
+
+    let st_tot = if team == poke_war.sim.TEAM_RED { sim.tb_start_total_red } else { sim.tb_start_total_blue }
+    let en_tot = if team == poke_war.sim.TEAM_RED { sim.total_red } else { sim.total_blue }
+    poke_war.rl.draw_text(ui.font_bold, "Total", r.x + 46.0, div_y + 11.0, 15.0, 0.3, muted_c)
+    let tbuf = "$st_tot -> $en_tot"
+    let tsz = poke_war.rl.measure_text(ui.font_bold, tbuf, 15.5, 0.3)
+    poke_war.rl.draw_text(ui.font_bold, tbuf, r.x + r.width - tsz.x - 18.0, div_y + 11.0, 15.5, 0.3, title_c)
+}
+
+priv fn draw_victory_modal(ui: UiState, sim: poke_war.sim.BattleSim, cat: poke_war.species.SpeciesCatalog, vw: i32, vh: i32) needs { poke_war.rl.Raylib } {
+    poke_war.rl.Raylib.draw_rectangle(0, 0, vw, vh, move poke_war.rl.rgba(18, 22, 32, 108))
+    let modal = poke_war.rl.rect(vw.to_f32() * 0.5 - 330.0, vh.to_f32() * 0.5 - 280.0, 660.0, 560.0)
+    draw_floating_card(modal, 0.045, poke_war.rl.rgb(252, 252, 254), poke_war.rl.rgb(226, 230, 238))
+
+    let red_wins = sim.tb_winner == poke_war.sim.TEAM_RED
+    let wtitle = if red_wins { "RED TEAM WINS" } else { "BLUE TEAM WINS" }
+    let wcol = if red_wins { poke_war.rl.rgb(236, 68, 60) } else { poke_war.rl.rgb(68, 126, 248) }
+    draw_outlined_display(ui.font_title, wtitle, modal.x + 28.0, modal.y + 22.0, 32.0, 1.4, wcol, poke_war.rl.rgb(26, 28, 36), 2.4)
+
+    let secs0 = std.f32.round(sim.tb_elapsed).to_i32()
+    let secs = if secs0 < 1 { 1 } else { secs0 }
+    let sub = if secs == 1 { "Victory in 1 second" } else { "Victory in $secs seconds" }
+    poke_war.rl.draw_text(ui.font_ui, sub, modal.x + 30.0, modal.y + 62.0, 16.5, 0.3, poke_war.rl.rgb(96, 104, 118))
+
+    let cc = poke_war.rl.vec2(modal.x + modal.width - 36.0, modal.y + 36.0)
+    draw_floating_circle_btn(cc, 19.0, false, false)
+    let xcol = poke_war.rl.rgb(54, 60, 74)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(cc.x - 5.5, cc.y - 5.5), move poke_war.rl.vec2(cc.x + 5.5, cc.y + 5.5), 2.2, move xcol)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(cc.x + 5.5, cc.y - 5.5), move poke_war.rl.vec2(cc.x - 5.5, cc.y + 5.5), 2.2, move xcol)
+
+    let graph_card = poke_war.rl.rect(modal.x + 26.0, modal.y + 98.0, modal.width - 52.0, 224.0)
+    draw_floating_card(graph_card, 0.08, poke_war.rl.rgb(255, 255, 255), poke_war.rl.rgb(232, 236, 244))
+    poke_war.rl.draw_text(ui.font_bold, "UNITS STANDING", graph_card.x + 20.0, graph_card.y + 16.0, 13.5, 0.8, poke_war.rl.rgb(38, 42, 52))
+
+    let lx = graph_card.x + graph_card.width - 196.0
+    let ly = graph_card.y + 22.0
+    let red_c = poke_war.rl.rgb(236, 68, 60)
+    let blue_c = poke_war.rl.rgb(56, 112, 242)
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(lx, ly), move poke_war.rl.vec2(lx + 14.0, ly), 3.2, move red_c)
+    poke_war.rl.draw_text(ui.font_ui, "Red team", lx + 20.0, ly - 7.0, 13.5, 0.2, poke_war.rl.rgb(82, 88, 104))
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(lx + 96.0, ly), move poke_war.rl.vec2(lx + 110.0, ly), 3.2, move blue_c)
+    poke_war.rl.draw_text(ui.font_ui, "Blue team", lx + 116.0, ly - 7.0, 13.5, 0.2, poke_war.rl.rgb(82, 88, 104))
+
+    let plot = poke_war.rl.rect(graph_card.x + 54.0, graph_card.y + 48.0, graph_card.width - 96.0, 138.0)
+    let max_y = 10i32
+    for i in 0..sim.tb_hist_t.len() {
+        if sim.tb_hist_red[i] > max_y { max_y = sim.tb_hist_red[i] }
+        if sim.tb_hist_blue[i] > max_y { max_y = sim.tb_hist_blue[i] }
+    }
+    let step_y = if max_y <= 15 { 5 } else if max_y <= 35 { 10 } else if max_y <= 120 { 20 } else { 100 }
+    let top_y0 = ((max_y + step_y - 1) / step_y) * step_y
+    let top_y = if top_y0 < step_y { step_y } else { top_y0 }
+
+    let yv = 0i32
+    while yv <= top_y {
+        let py = plot.y + plot.height - (yv.to_f32() / top_y.to_f32()) * plot.height
+        poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(plot.x, py), move poke_war.rl.vec2(plot.x + plot.width, py), 1.0, move poke_war.rl.rgb(238, 241, 248))
+        let ylbl = "$yv"
+        let ysz = poke_war.rl.measure_text(ui.font_ui, ylbl, 12.0, 0.2)
+        poke_war.rl.draw_text(ui.font_ui, ylbl, plot.x - ysz.x - 10.0, py - 6.0, 12.0, 0.2, poke_war.rl.rgb(126, 134, 150))
+        yv = yv + step_y
+    }
+
+    let max_t = std.f32.max(sim.tb_elapsed, 1.0)
+    for k in 0i32..=3i32 {
+        let tv = std.f32.round(max_t * (k.to_f32() / 3.0)).to_i32()
+        let px = plot.x + plot.width * (k.to_f32() / 3.0)
+        let xlbl = "${tv}s"
+        let xsz = poke_war.rl.measure_text(ui.font_ui, xlbl, 12.0, 0.2)
+        poke_war.rl.draw_text(ui.font_ui, xlbl, px - xsz.x * 0.5, plot.y + plot.height + 8.0, 12.0, 0.2, poke_war.rl.rgb(126, 134, 150))
+    }
+
+    if sim.tb_hist_t.len() >= 2 {
+        for pass in 0i32..2i32 {
+            let lc = if pass == 0 { red_c } else { blue_c }
+            let v0 = if pass == 0 { sim.tb_hist_red[0] } else { sim.tb_hist_blue[0] }
+            let prev_x = plot.x
+            let prev_y = plot.y + plot.height - (v0.to_f32() / top_y.to_f32()) * plot.height
+            for i in 1..sim.tb_hist_t.len() {
+                let vi = if pass == 0 { sim.tb_hist_red[i] } else { sim.tb_hist_blue[i] }
+                let cx = plot.x + (sim.tb_hist_t[i] / max_t) * plot.width
+                let cy = plot.y + plot.height - (vi.to_f32() / top_y.to_f32()) * plot.height
+                poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(prev_x, prev_y), move poke_war.rl.vec2(cx, prev_y), 2.4, move lc)
+                poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(cx, prev_y), move poke_war.rl.vec2(cx, cy), 2.4, move lc)
+                prev_x = cx
+                prev_y = cy
+            }
+            poke_war.rl.Raylib.draw_circle_v(move poke_war.rl.vec2(prev_x, prev_y), 4.5, move lc)
+            let last_i = sim.tb_hist_t.len() - 1
+            let fin = if pass == 0 { sim.tb_hist_red[last_i] } else { sim.tb_hist_blue[last_i] }
+            poke_war.rl.draw_text(ui.font_bold, "$fin", prev_x + 10.0, prev_y - 7.5, 14.0, 0.3, poke_war.rl.rgb(36, 40, 50))
+        }
+    }
+
+    let card_w = (modal.width - 52.0 - 16.0) * 0.5
+    draw_team_card(ui, sim, cat, poke_war.rl.rect(modal.x + 26.0, modal.y + 332.0, card_w, 192.0), poke_war.sim.TEAM_RED, red_wins)
+    draw_team_card(ui, sim, cat, poke_war.rl.rect(modal.x + 26.0 + card_w + 16.0, modal.y + 332.0, card_w, 192.0), poke_war.sim.TEAM_BLUE, !red_wins)
+
+    if sim.tb_mvp_species >= 0 && sim.tb_mvp_species < poke_war.species.MAX_SPECIES {
+        let mvp_name = cat.defs[sim.tb_mvp_species.to_u64()].name.clone()
+        let lv = sim.tb_mvp_level
+        let kos = sim.total_ko
+        let bkos = sim.bowling_kills
+        let mvp = "Battle MVP: $mvp_name (Lv.$lv)  |  Total KOs: $kos  |  Domino KOs: $bkos"
+        let msz = poke_war.rl.measure_text(ui.font_ui, mvp, 12.5, 0.3)
+        poke_war.rl.draw_text(ui.font_ui, mvp, modal.x + (modal.width - msz.x) * 0.5, modal.y + modal.height - 26.0, 12.5, 0.3, poke_war.rl.rgb(114, 122, 138))
+    }
+}
+
+// ==================== MAIN UI RENDER ====================
+
+pub fn UiState.draw(
+    ui: UiState, sim: poke_war.sim.BattleSim, cat: poke_war.species.SpeciesCatalog, audio: poke_war.audio.AudioBank
+) needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    let vw = sim.view_w
+    let vh = sim.view_h
+    let vwf = vw.to_f32()
+    let vhf = vh.to_f32()
+    let mp = get_mouse()
+    let white = poke_war.rl.rgb(255, 255, 255)
+
+    // Paint Brush Cursor Ring
+    if !ui.hide_cursor && !ui.mouse_over_ui && !ui.show_type_chart && !sim.tb_victory_open && (mp.x > 2.0 || mp.y > 2.0) {
+        let wmp = sim.screen_to_world(mp)
+        let cursor_col = if ui.eraser_mode || poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_RIGHT) {
+            poke_war.rl.rgba(226, 76, 68, 200)
+        } else if ui.active_tab == poke_war.species.TAB_TERRAIN {
+            let ac = poke_war.terrain.terrain_tool_accent(ui.selected_terrain)
+            poke_war.rl.rgba(ac.r, ac.g, ac.b, 200)
+        } else if sim.team_battle {
+            if wmp.x < poke_war.terrain.WORLD_W.to_f32() * 0.5 { poke_war.rl.rgba(236, 64, 58, 215) }
+            else { poke_war.rl.rgba(44, 118, 240, 215) }
+        } else {
+            let ac = cat.defs[ui.selected_species.to_u64()].accent
+            poke_war.rl.rgba(ac.r, ac.g, ac.b, 195)
+        }
+        let sr = ui.brush_radius
+        poke_war.rl.Raylib.draw_ring(move mp, sr - 1.9, sr, 0.0, 360.0, 40, move cursor_col)
+        poke_war.rl.Raylib.draw_circle_v(move mp, sr, move poke_war.rl.rgba(cursor_col.r, cursor_col.g, cursor_col.b, 14))
+    }
+
+    if ui.ui_hidden { return }
+
+    // Empty-canvas hint
+    if sim.units.len() == 0 && sim.terrain.prop_count == 0 {
+        let hint = "Drag to paint  |  Right-drag to erase  |  Space to fight  |  Z zoom  |  H +1,000 Swarm Surge"
+        let hsz = poke_war.rl.measure_text(ui.font_ui, hint, 15.0, 0.3)
+        poke_war.rl.draw_text(ui.font_ui, hint, (vwf - hsz.x) * 0.5, vhf * 0.47, 15.0, 0.3, poke_war.rl.rgb(118, 126, 142))
+    }
+
+    // 1. Top-left brand mark + Heckswarm telemetry pill
+    poke_war.rl.draw_text(ui.font_title, "FIRERED", 24.0, 18.0, 26.0, 1.2, poke_war.rl.rgb(28, 30, 38))
+    poke_war.rl.Raylib.draw_rectangle_rounded(move poke_war.rl.rect(25.0, 47.0, 34.0, 3.0), 0.9, 4, move poke_war.rl.rgb(236, 68, 54))
+    poke_war.rl.draw_text(ui.font_bold, "KANTO", 66.0, 42.5, 11.5, 1.4, poke_war.rl.rgb(132, 138, 152))
+
+    if sim.units.len() >= 120 || sim.bowling_kills > 0 || sim.cam_zoom < 0.85 {
+        let uc = sim.units.len()
+        let dk = sim.bowling_kills
+        let zp = std.f32.round(sim.cam_zoom * 100.0).to_i32()
+        let tbuf = "$uc MONS  |  DOMINO: $dk  |  ZOOM $zp%"
+        let tsz_m = poke_war.rl.measure_text(ui.font_bold, tbuf, 11.5, 0.4)
+        let pill_t = poke_war.rl.rect(24.0, 60.0, tsz_m.x + 20.0, 22.0)
+        draw_floating_card(pill_t, 0.9, white, poke_war.rl.rgb(228, 232, 240))
+        poke_war.rl.draw_text(ui.font_bold, tbuf, pill_t.x + 10.0, pill_t.y + 4.5, 11.5, 0.4, poke_war.rl.rgb(62, 68, 84))
+    }
+
+    if sim.team_battle {
+        let mid_s = vwf * 0.5
+        poke_war.rl.draw_text(ui.font_bold, "RED TEAM", mid_s * 0.5 - 36.0, 98.0, 13.0, 1.4, poke_war.rl.rgba(224, 62, 56, 175))
+        poke_war.rl.draw_text(ui.font_bold, "BLUE TEAM", mid_s + mid_s * 0.5 - 40.0, 98.0, 13.0, 1.4, poke_war.rl.rgba(46, 116, 232, 175))
+    }
+
+    // 2. Top-Center "POKÉ WAR" Logo & Status Pill
+    let title = "POKE WAR"
+    let tsz: f32 = 42.0
+    let tdim = poke_war.rl.measure_text(ui.font_title, title, tsz, 2.0)
+    let tx = (vwf - tdim.x) * 0.5 + 16.0
+    let ty: f32 = 13.0
+    draw_mini_pokeball(poke_war.rl.vec2(tx - 24.0, ty + 20.0), 15.5)
+    draw_outlined_display(ui.font_title, title, tx, ty, tsz, 2.0, white, poke_war.rl.rgb(26, 28, 36), 2.6)
+
+    let pok_w = poke_war.rl.measure_text(ui.font_title, "POK", tsz, 2.0)
+    let e_w = poke_war.rl.measure_text(ui.font_title, "E", tsz, 2.0)
+    let ex = tx + pok_w.x + e_w.x * 0.52
+    let ey = ty - 2.0
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(ex - 4.0, ey + 2.5), move poke_war.rl.vec2(ex + 5.0, ey - 3.0), 6.2, move poke_war.rl.rgb(26, 28, 36))
+    poke_war.rl.Raylib.draw_line_ex(move poke_war.rl.vec2(ex - 3.5, ey + 2.2), move poke_war.rl.vec2(ex + 4.5, ey - 2.6), 2.6, move poke_war.rl.rgb(248, 112, 48))
+
+    if sim.paused {
+        let st = if sim.team_battle { "START BATTLE" } else { "PAUSED" }
+        let pill_bg = if sim.team_battle { poke_war.rl.rgb(228, 58, 48) } else { poke_war.rl.rgb(30, 32, 38) }
+        let pw: f32 = if sim.team_battle { 148.0 } else { 104.0 }
+        let ph: f32 = 28.0
+        let pill = poke_war.rl.rect(vwf * 0.5 - pw * 0.5, 65.0, pw, ph)
+        if sim.team_battle {
+            poke_war.rl.Raylib.draw_rectangle_rounded(move poke_war.rl.rect(pill.x, pill.y + 3.0, pill.width, pill.height), 1.0, 16, move poke_war.rl.rgb(166, 36, 30))
+        }
+        poke_war.rl.Raylib.draw_rectangle_rounded(move pill, 1.0, 16, move pill_bg)
+        let sdim = poke_war.rl.measure_text(ui.font_bold, st, 12.5, 1.8)
+        poke_war.rl.draw_text(ui.font_bold, st, pill.x + (pill.width - sdim.x) * 0.5, pill.y + (pill.height - sdim.y) * 0.5, 12.5, 1.8, white)
+    } else if sim.team_battle {
+        let pill = poke_war.rl.rect(vwf * 0.5 - 88.0, 65.0, 176.0, 28.0)
+        draw_floating_card(pill, 1.0, white, poke_war.rl.rgb(226, 230, 238))
+        let tr = sim.total_red
+        let tb = sim.total_blue
+        let rbuf = "RED $tr"
+        let bbuf = "$tb BLUE"
+        poke_war.rl.draw_text(ui.font_bold, rbuf, pill.x + 16.0, pill.y + 7.0, 13.0, 0.6, poke_war.rl.rgb(226, 58, 52))
+        poke_war.rl.draw_text(ui.font_bold, "vs", pill.x + 80.0, pill.y + 7.0, 12.0, 0.4, poke_war.rl.rgb(148, 154, 168))
+        let bsz = poke_war.rl.measure_text(ui.font_bold, bbuf, 13.0, 0.6)
+        poke_war.rl.draw_text(ui.font_bold, bbuf, pill.x + pill.width - bsz.x - 16.0, pill.y + 7.0, 13.0, 0.6, poke_war.rl.rgb(46, 122, 234))
+    }
+
+    // 3. Top-Right 4 Circular Buttons
+    let btn_r: f32 = 22.0
+    let btn_y: f32 = 40.0
+    let btn_gap: f32 = 56.0
+    let right_x = vwf - 42.0
+    let b0 = poke_war.rl.vec2(right_x - btn_gap * 3.0, btn_y)
+    let b1 = poke_war.rl.vec2(right_x - btn_gap * 2.0, btn_y)
+    let b2 = poke_war.rl.vec2(right_x - btn_gap * 1.0, btn_y)
+    let b3 = poke_war.rl.vec2(right_x, btn_y)
+    let icon_col = poke_war.rl.rgb(40, 44, 54)
+
+    draw_floating_circle_btn(b0, btn_r, ui.eraser_mode, ui.hovered_btn == 0)
+    draw_icon_eraser(b0, if ui.eraser_mode { poke_war.rl.rgb(216, 58, 52) } else { icon_col })
+
+    draw_floating_circle_btn(b1, btn_r, false, ui.hovered_btn == 1)
+    draw_icon_broom(b1, icon_col)
+
+    draw_floating_circle_btn(b2, btn_r, !sim.paused, ui.hovered_btn == 2)
+    draw_icon_play_pause(b2, sim.paused, icon_col)
+
+    draw_floating_circle_btn(b3, btn_r, false, ui.hovered_btn == 3)
+    draw_icon_sound(b3, audio.muted, icon_col)
+
+    if ui.hovered_btn >= 0 && ui.hovered_btn < 4 {
+        let tip = if ui.hovered_btn == 0 { "Eraser (E / Right-drag)" }
+            else if ui.hovered_btn == 1 { "Clear Field (C)" }
+            else if ui.hovered_btn == 2 { if sim.paused { "Play (Space)" } else { "Pause (Space)" } }
+            else { if audio.muted { "Unmute (M)" } else { "Mute (M)" } }
+        let bx = right_x - btn_gap * (3 - ui.hovered_btn).to_f32()
+        let sz = poke_war.rl.measure_text(ui.font_ui, tip, 12.0, 0.3)
+        let rx0 = bx - sz.x * 0.5 - 8.0
+        let rw = sz.x + 16.0
+        let rx = if rx0 + rw > vwf - 10.0 { vwf - 10.0 - rw } else { rx0 }
+        let tr = poke_war.rl.rect(rx, btn_y + 28.0, rw, 22.0)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move tr, 0.4, 6, move poke_war.rl.rgba(32, 36, 44, 230))
+        poke_war.rl.draw_text(ui.font_ui, tip, tr.x + 8.0, tr.y + 4.0, 12.0, 0.3, white)
+    }
+
+    // 4. Bottom-Left Live Roster Card
+    if sim.roster.len() > 0 {
+        let show_rows = if sim.roster.len() > 8 { 8i32 } else { sim.roster.len().to_i32() }
+        let has_more = sim.roster.len() > 8
+        let row_h: f32 = 30.0
+        let card_w: f32 = if sim.team_battle { 204.0 } else { 186.0 }
+        let card_h = 20.0 + show_rows.to_f32() * row_h + (if has_more { 20.0 } else { 0.0 })
+        let card = poke_war.rl.rect(20.0, vhf - card_h - 18.0, card_w, card_h)
+        draw_floating_card(card, 0.14, white, poke_war.rl.rgb(230, 234, 240))
+
+        for i in 0i32..show_rows {
+            let e = sim.roster[i.to_u64()]
+            let sid = e.species_id.to_u64()
+            let spr = cat.sprites[sid]
+            let ry = card.y + 10.0 + i.to_f32() * row_h
+            if spr.loaded {
+                let fit: f32 = 24.0
+                let s = std.f32.min(fit / spr.trim_w.to_f32(), fit / spr.trim_h.to_f32())
+                let dw = std.f32.round(spr.trim_w.to_f32() * s)
+                let dh = std.f32.round(spr.trim_h.to_f32() * s)
+                let src = poke_war.rl.rect(spr.trim_x.to_f32(), spr.trim_y.to_f32(), spr.trim_w.to_f32(), spr.trim_h.to_f32())
+                let dst = poke_war.rl.rect(std.f32.floor(card.x + 12.0 + (fit - dw) * 0.5), std.f32.floor(ry + (row_h - dh) * 0.5), dw, dh)
+                let tex = spr.tex
+                poke_war.rl.Raylib.draw_texture_pro(move tex, move src, move dst, move poke_war.rl.vec2(0.0, 0.0), 0.0, move white)
+            }
+            let cnt = e.count
+            poke_war.rl.draw_text(ui.font_bold, "$cnt", card.x + 42.0, ry + 6.5, 16.0, 0.4, poke_war.rl.rgb(32, 36, 44))
+            poke_war.rl.draw_text(ui.font_ui, cat.defs[sid].name, card.x + 72.0, ry + 6.5, 15.0, 0.3, poke_war.rl.rgb(102, 108, 124))
+            if sim.team_battle {
+                let dx = card.x + card.width - 14.0
+                if e.blue_count > 0 {
+                    poke_war.rl.Raylib.draw_circle(dx.to_i32(), (ry + row_h * 0.5).to_i32(), 4.0, move poke_war.rl.rgb(46, 118, 238))
+                    dx = dx - 11.0
+                }
+                if e.red_count > 0 {
+                    poke_war.rl.Raylib.draw_circle(dx.to_i32(), (ry + row_h * 0.5).to_i32(), 4.0, move poke_war.rl.rgb(236, 62, 56))
+                }
+            }
+        }
+        if has_more {
+            let more = sim.roster.len() - 8
+            poke_war.rl.draw_text(ui.font_ui, "+ $more more species", card.x + 14.0, card.y + card.height - 21.0, 12.5, 0.2, poke_war.rl.rgb(132, 138, 152))
+        }
+    }
+
+    // 5. Bottom-Center Tabbed Palette Dock
+    let layout = compute_dock_layout(vw, vh)
+    draw_floating_card(layout.tabs_box, 0.34, white, poke_war.rl.rgb(228, 232, 240))
+    draw_floating_card(layout.dock_rect, 0.24, white, poke_war.rl.rgb(228, 232, 240))
+    poke_war.rl.Raylib.draw_rectangle((layout.tabs_box.x + 2.0).to_i32(), (layout.dock_rect.y - 2.0).to_i32(), (layout.tabs_box.width - 4.0).to_i32(), 10, move white)
+
+    for i in 0i32..5i32 {
+        let tr = layout.tab_rects[i.to_u64()]
+        let is_act = ui.active_tab == i
+        let is_hov = ui.hovered_tab == i
+        if is_act {
+            poke_war.rl.Raylib.draw_rectangle_rounded(move tr, 0.45, 8, move poke_war.rl.rgb(238, 242, 249))
+        } else if is_hov {
+            poke_war.rl.Raylib.draw_rectangle_rounded(move tr, 0.45, 8, move poke_war.rl.rgb(246, 248, 252))
+        }
+        let tn = poke_war.species.palette_tab_name(i)
+        let tf = if is_act { ui.font_bold } else { ui.font_ui }
+        let tsz_v = poke_war.rl.measure_text(tf, tn, 14.5, 0.3)
+        let tc = if is_act { poke_war.rl.rgb(28, 32, 42) } else { poke_war.rl.rgb(92, 100, 116) }
+        poke_war.rl.draw_text(tf, tn, tr.x + (tr.width - tsz_v.x) * 0.5, tr.y + (tr.height - tsz_v.y) * 0.5 + 0.5, 14.5, 0.3, tc)
+    }
+
+    for i in 0i32..8i32 {
+        let sr = layout.slot_rects[i.to_u64()]
+        let is_sel = if !ui.eraser_mode {
+            if ui.active_tab == poke_war.species.TAB_TERRAIN {
+                ui.selected_terrain == i
+            } else {
+                let sidx = cat.index_in_tab(ui.active_tab, i)
+                sidx >= 0 && ui.selected_species == sidx
+            }
+        } else { false }
+        let is_hov = ui.hovered_slot == i
+
+        if is_sel {
+            poke_war.rl.Raylib.draw_rectangle_rounded(move sr, 0.22, 8, move poke_war.rl.rgb(230, 238, 248))
+            poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move sr, 0.22, 8, 2.0, move poke_war.rl.rgb(114, 138, 174))
+        } else if is_hov {
+            poke_war.rl.Raylib.draw_rectangle_rounded(move sr, 0.22, 8, move poke_war.rl.rgb(246, 248, 252))
+            poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move sr, 0.22, 8, 1.2, move poke_war.rl.rgb(218, 224, 234))
+        }
+
+        if ui.active_tab == poke_war.species.TAB_TERRAIN {
+            let icon = sim.terrain.tool_icons[i.to_u64()]
+            let avail = sr.width - 18.0
+            let sc = std.f32.min(avail / icon.width.to_f32(), avail / icon.height.to_f32())
+            let dw = std.f32.round(icon.width.to_f32() * sc)
+            let dh = std.f32.round(icon.height.to_f32() * sc)
+            let src = poke_war.rl.rect(0.0, 0.0, icon.width.to_f32(), icon.height.to_f32())
+            let dst = poke_war.rl.rect(std.f32.floor(sr.x + (sr.width - dw) * 0.5), std.f32.floor(sr.y + (sr.height - dh) * 0.5), dw, dh)
+            poke_war.rl.Raylib.draw_texture_pro(move icon, move src, move dst, move poke_war.rl.vec2(0.0, 0.0), 0.0, move white)
+        } else {
+            let sidx = cat.index_in_tab(ui.active_tab, i)
+            if sidx >= 0 && cat.sprites[sidx.to_u64()].loaded {
+                let spr = cat.sprites[sidx.to_u64()]
+                let avail = sr.width - 10.0
+                let sc0 = std.f32.min(avail / spr.trim_w.to_f32(), avail / spr.trim_h.to_f32())
+                let sc = if sc0 > 1.25 { 1.25 } else { sc0 }
+                let dw = std.f32.round(spr.trim_w.to_f32() * sc)
+                let dh = std.f32.round(spr.trim_h.to_f32() * sc)
+                let src = poke_war.rl.rect(spr.trim_x.to_f32(), spr.trim_y.to_f32(), spr.trim_w.to_f32(), spr.trim_h.to_f32())
+                let dst = poke_war.rl.rect(std.f32.floor(sr.x + (sr.width - dw) * 0.5), std.f32.floor(sr.y + (sr.height - dh) * 0.5), dw, dh)
+                let tex = spr.tex
+                poke_war.rl.Raylib.draw_texture_pro(move tex, move src, move dst, move poke_war.rl.vec2(0.0, 0.0), 0.0, move white)
+            }
+        }
+    }
+
+    // 6. FireRed Tooltip with Stat Pills & XP Move Chips
+    if ui.hovered_slot >= 0 && ui.hovered_slot < 8 {
+        let sr = layout.slot_rects[ui.hovered_slot.to_u64()]
+        if ui.active_tab == poke_war.species.TAB_TERRAIN {
+            let tt = ui.hovered_slot
+            let tw: f32 = 266.0
+            let th: f32 = 56.0
+            let tip_x = std.f32.clamp(sr.x + sr.width * 0.5 - tw * 0.5, 16.0, vwf - 16.0 - tw)
+            let tip = poke_war.rl.rect(tip_x, layout.dock_rect.y - 46.0 - th, tw, th)
+            draw_floating_card(tip, 0.22, white, poke_war.rl.rgb(222, 226, 236))
+            poke_war.rl.draw_text(ui.font_bold, poke_war.terrain.terrain_tool_name(tt), tip.x + 12.0, tip.y + 8.0, 15.0, 0.3, poke_war.rl.rgb(32, 36, 46))
+            poke_war.rl.draw_text(ui.font_ui, poke_war.terrain.terrain_tool_desc(tt), tip.x + 12.0, tip.y + 29.0, 12.0, 0.2, poke_war.rl.rgb(108, 116, 132))
+        } else {
+            let sidx = cat.index_in_tab(ui.active_tab, ui.hovered_slot)
+            if sidx >= 0 {
+                let si = sidx.to_u64()
+                let tw: f32 = 296.0
+                let th: f32 = 92.0
+                let tip_x = std.f32.clamp(sr.x + sr.width * 0.5 - tw * 0.5, 16.0, vwf - 16.0 - tw)
+                let tip = poke_war.rl.rect(tip_x, layout.dock_rect.y - 46.0 - th, tw, th)
+                draw_floating_card(tip, 0.16, white, poke_war.rl.rgb(222, 226, 236))
+
+                poke_war.rl.draw_text(ui.font_bold, cat.defs[si].name, tip.x + 12.0, tip.y + 9.0, 16.0, 0.3, poke_war.rl.rgb(32, 36, 46))
+                let px = tip.x + tip.width - 12.0
+                if cat.defs[si].type2 != poke_war.types.TYPE_NONE {
+                    px = px - 38.0
+                    draw_type_pill(ui.font_bold, cat.defs[si].type2, px, tip.y + 9.0)
+                    px = px - 5.0
+                }
+                px = px - 38.0
+                draw_type_pill(ui.font_bold, cat.defs[si].type1, px, tip.y + 9.0)
+
+                let svals: [i32; 3] = [cat.defs[si].max_hp.to_i32(), cat.defs[si].attack.to_i32(), cat.defs[si].speed.to_i32()]
+                let sx = tip.x + 12.0
+                for k in 0i32..3i32 {
+                    let lbl = if k == 0 { "HP" } else if k == 1 { "ATK" } else { "SPD" }
+                    let sv = svals[k.to_u64()]
+                    let pr = poke_war.rl.rect(sx, tip.y + 34.0, 84.0, 20.0)
+                    poke_war.rl.Raylib.draw_rectangle_rounded(move pr, 0.45, 6, move poke_war.rl.rgb(244, 246, 251))
+                    poke_war.rl.draw_text(ui.font_ui, lbl, pr.x + 8.0, pr.y + 3.5, 11.5, 0.3, poke_war.rl.rgb(126, 134, 150))
+                    poke_war.rl.draw_text(ui.font_bold, "$sv", pr.x + 42.0, pr.y + 3.0, 12.5, 0.3, poke_war.rl.rgb(38, 42, 54))
+                    sx = sx + 90.0
+                }
+
+                let mx = tip.x + 12.0
+                let my = tip.y + 62.0
+                poke_war.rl.draw_text(ui.font_bold, "XP:", mx, my + 2.5, 11.0, 0.3, poke_war.rl.rgb(188, 128, 14))
+                mx = mx + 24.0
+                for k in 1..4u64 {
+                    let mn = cat.defs[si].moves[k].name.clone()
+                    let mt = cat.defs[si].moves[k].mtype
+                    let msz = poke_war.rl.measure_text(ui.font_bold, mn, 10.5, 0.2)
+                    let cw = msz.x + 12.0
+                    if mx + cw > tip.x + tip.width - 8.0 { break }
+                    let mc = poke_war.types.type_color(mt)
+                    let cr = poke_war.rl.rect(mx, my, cw, 19.0)
+                    poke_war.rl.Raylib.draw_rectangle_rounded(move cr, 0.45, 6, move poke_war.rl.rgba(mc.r, mc.g, mc.b, 32))
+                    poke_war.rl.Raylib.draw_rectangle_rounded_lines_ex(move cr, 0.45, 6, 1.0, move poke_war.rl.rgba(mc.r, mc.g, mc.b, 130))
+                    poke_war.rl.draw_text(ui.font_bold, mn, mx + 6.0, my + 3.5, 10.5, 0.2, poke_war.types.type_dark_color(mt))
+                    mx = mx + cw + 5.0
+                }
+            }
+        }
+    }
+
+    // 7. Bottom-Right Zoom, "2x" Type Chart & Team Battle Toggle
+    let zoom_btn = poke_war.rl.vec2(vwf - 252.0, vhf - 40.0)
+    let zoomed_out = sim.target_zoom < 0.72
+    draw_floating_circle_btn(zoom_btn, 19.0, zoomed_out, ui.hovered_btn == 5)
+    let zlbl = if zoomed_out { "1x" } else { "Z" }
+    let zsz = poke_war.rl.measure_text(ui.font_bold, zlbl, 14.0, 0.2)
+    poke_war.rl.draw_text(ui.font_bold, zlbl, zoom_btn.x - zsz.x * 0.5, zoom_btn.y - zsz.y * 0.5, 14.0, 0.2,
+                          if zoomed_out { poke_war.rl.rgb(44, 114, 232) } else { poke_war.rl.rgb(74, 82, 98) })
+    if ui.hovered_btn == 5 {
+        let ztip = "Tactical Zoom (Z) / Surge (H)"
+        let zts = poke_war.rl.measure_text(ui.font_ui, ztip, 12.0, 0.3)
+        let zr = poke_war.rl.rect(zoom_btn.x - zts.x * 0.5 - 8.0, zoom_btn.y - 45.0, zts.x + 16.0, 22.0)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move zr, 0.4, 6, move poke_war.rl.rgba(32, 36, 44, 230))
+        poke_war.rl.draw_text(ui.font_ui, ztip, zr.x + 8.0, zr.y + 4.0, 12.0, 0.3, white)
+    }
+
+    let chart_btn = poke_war.rl.vec2(vwf - 208.0, vhf - 40.0)
+    draw_floating_circle_btn(chart_btn, 19.0, ui.show_type_chart, ui.hovered_btn == 4)
+    let c2x = poke_war.rl.measure_text(ui.font_bold, "2x", 14.5, 0.2)
+    poke_war.rl.draw_text(ui.font_bold, "2x", chart_btn.x - c2x.x * 0.5, chart_btn.y - c2x.y * 0.5, 14.5, 0.2, poke_war.rl.rgb(44, 138, 66))
+    if ui.hovered_btn == 4 {
+        let ctip = "FireRed Type Chart (T)"
+        let csz = poke_war.rl.measure_text(ui.font_ui, ctip, 12.0, 0.3)
+        let cr = poke_war.rl.rect(chart_btn.x - csz.x * 0.5 - 8.0, chart_btn.y - 45.0, csz.x + 16.0, 22.0)
+        poke_war.rl.Raylib.draw_rectangle_rounded(move cr, 0.4, 6, move poke_war.rl.rgba(32, 36, 44, 230))
+        poke_war.rl.draw_text(ui.font_ui, ctip, cr.x + 8.0, cr.y + 4.0, 12.0, 0.3, white)
+    }
+
+    let team_pill = poke_war.rl.rect(vwf - 178.0, vhf - 60.0, 158.0, 40.0)
+    draw_floating_card(team_pill, 1.0, white, poke_war.rl.rgb(228, 232, 240))
+    let sw_track = poke_war.rl.rect(team_pill.x + 12.0, team_pill.y + 10.5, 34.0, 19.0)
+    let track_col = if sim.team_battle { poke_war.rl.rgb(232, 68, 56) } else { poke_war.rl.rgb(216, 220, 228) }
+    poke_war.rl.Raylib.draw_rectangle_rounded(move sw_track, 1.0, 10, move track_col)
+    let knob_x = sw_track.x + 9.5 + ui.team_toggle_anim * 15.0
+    poke_war.rl.Raylib.draw_circle(knob_x.to_i32(), (sw_track.y + 9.5).to_i32(), 7.5, move white)
+    poke_war.rl.draw_text(ui.font_ui, "Team battle", team_pill.x + 54.0, team_pill.y + 11.0, 15.0, 0.3,
+                          if sim.team_battle { poke_war.rl.rgb(32, 36, 46) } else { poke_war.rl.rgb(100, 108, 124) })
+
+    // 8. Modals
+    if ui.show_type_chart { draw_type_chart_modal(ui, vw, vh) }
+    if sim.tb_victory_open { draw_victory_modal(ui, sim, cat, vw, vh) }
+}

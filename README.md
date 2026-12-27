@@ -1,6 +1,6 @@
 # POKÉ WAR — Pokémon FireRed Battle Draw
 
-A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/battle-draw](https://neal.fun/battle-draw/), built in **C11 + raylib 5.5** and compiled to **WebAssembly** via Emscripten.
+A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/battle-draw](https://neal.fun/battle-draw/), written in **[Blood](https://github.com/anomalyco/blood) + raylib 5.5** and compiled to both **native macOS** and **WebAssembly** (Blood LLVM IR → Emscripten + `libraylib.a`).
 
 ## Features
 - **32 Iconic Kanto Pokémon (FireRed)** across 4 tabs (**Starters**, **Kanto**, **Special**, **Legend**) using authentic Pokémon FireRed sprites.
@@ -38,10 +38,13 @@ A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/batt
 
 ## Build Locally
 ```bash
-# Native macOS (raylib 5.5)
+# Typecheck & run Blood unit tests
+make check && make test
+
+# Native macOS (Blood + raylib 5.5)
 make native && ./build/poke_war
 
-# WebAssembly (Emscripten)
+# WebAssembly (Blood wasm32 IR + Emscripten + raylib 5.5)
 make web
 python3 -m http.server 8000 --directory web
 ```

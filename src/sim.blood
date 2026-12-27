@@ -1,0 +1,2627 @@
+namespace poke_war.sim
+
+// Heckswarm-scale Non-Deterministic Pokemon FireRed Battle Simulation in pure Blood
+// Features: O(1) linked-list spatial hash, 16x10 Causal Macro Sectors (Flow vs Active),
+//           Domino Bowling STATE_LAUNCHED physics, Gen-III 17-type chart + STAB + XP moves,
+//           O(N) counting-bucket Y-sort & frustum-culled rendering!
+
+pub const MAX_UNITS: i32 = 16384
+pub const MAX_PROJ: i32 = 2048
+pub const MAX_BEAMS: i32 = 256
+pub const MAX_RINGS: i32 = 256
+pub const MAX_PARTICLES: i32 = 6000
+pub const MAX_FLOATERS: i32 = 160
+pub const MAX_HISTORY: i32 = 256
+
+pub const HASH_CELL: i32 = 32
+pub const HASH_W: i32 = 96     // 3072 / 32
+pub const HASH_H: i32 = 60     // 1920 / 32
+pub const HASH_CELLS: i32 = 5760
+
+pub const SECTOR_SIZE: i32 = 192
+pub const SECTOR_W: i32 = 16   // 3072 / 192
+pub const SECTOR_H: i32 = 10   // 1920 / 192
+pub const SECTOR_COUNT: i32 = 160
+pub const SECTOR_FLOW: u8 = 0u8
+pub const SECTOR_ACTIVE: u8 = 1u8
+
+pub const Y_BUCKET_STEP: i32 = 8
+pub const Y_BUCKETS: i32 = 242 // 1920 / 8 + 2
+
+pub const TEAM_NONE: u8 = 0u8
+pub const TEAM_RED: u8 = 1u8
+pub const TEAM_BLUE: u8 = 2u8
+
+@derive(Copy)
+pub struct Unit {
+    fainting: bool
+    launched: bool
+    is_ditto_copy: bool
+    species_id: i32
+    display_species: i32
+    team: u8
+    status: i32
+    level: i32
+    flank_dir: i32
+
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    kb_vx: f32
+    kb_vy: f32
+    lunge_x: f32
+    lunge_y: f32
+    facing_x: f32
+    hop_phase: f32
+    spin_angle: f32
+
+    hp: f32
+    max_hp: f32
+    xp: f32
+    attack_cd: f32
+    hit_flash: f32
+    faint_timer: f32
+    nap_timer: f32
+    ripple_timer: f32
+    status_timer: f32
+    status_tick: f32
+    launch_timer: f32
+
+    launch_attacker: i32
+    bowl_hit_tick: u32
+}
+
+@derive(Copy)
+pub struct Projectile {
+    active: bool
+    owner_idx: i32
+    owner_species: i32
+    owner_team: u8
+    mtype: i32
+    style: i32
+    is_fire_blast: bool
+
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    power: f32
+    radius: f32
+    knockback: f32
+    life: f32
+    max_life: f32
+    status: i32
+    status_chance: f32
+    spin: f32
+    piercing: bool
+}
+
+@derive(Copy)
+pub struct BeamVfx {
+    active: bool
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    mtype: i32
+    width: f32
+    life: f32
+    max_life: f32
+    is_lightning: bool
+    seed: u32
+}
+
+@derive(Copy)
+pub struct RingVfx {
+    active: bool
+    x: f32
+    y: f32
+    radius: f32
+    max_radius: f32
+    mtype: i32
+    life: f32
+    max_life: f32
+    filled: bool
+}
+
+@derive(Copy)
+pub struct Particle {
+    active: bool
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    size: f32
+    life: f32
+    max_life: f32
+    col: poke_war.rl.Color
+    gravity: f32
+    is_ring: bool
+}
+
+pub struct Floater {
+    active: bool
+    x: f32
+    y: f32
+    vy: f32
+    life: f32
+    max_life: f32
+    text: str
+    col: poke_war.rl.Color
+    scale: f32
+}
+
+@derive(Copy)
+pub struct RosterEntry {
+    species_id: i32
+    count: i32
+    red_count: i32
+    blue_count: i32
+}
+
+@derive(Copy)
+priv struct AttackOrder { uidx: i32, tidx: i32, dist: f32 }
+
+@derive(Copy)
+priv struct BowlOrder {
+    launcher_idx: i32
+    target_idx: i32
+    orig_attacker: i32
+    vx: f32
+    vy: f32
+    dmg: f32
+}
+
+@derive(Copy)
+priv struct BerryOrder { uidx: i32, prop_idx: i32 }
+
+pub struct BattleSim {
+    view_w: i32
+    view_h: i32
+    time: f32
+    tick_id: u32
+    paused: bool
+    team_battle: bool
+
+    cam_x: f32
+    cam_y: f32
+    cam_zoom: f32
+    target_zoom: f32
+    screen_shake: f32
+    floater_cd: f32
+
+    terrain: poke_war.terrain.TerrainWorld
+
+    units: Vec<Unit>
+    grid_head: Vec<i32>
+    grid_next: Vec<i32>
+
+    sector_mode: Vec<u8>
+    sector_launched: Vec<u8>
+    sector_species_mask: Vec<u32>
+    sector_count: Vec<i32>
+    sector_red: Vec<i32>
+    sector_blue: Vec<i32>
+    sector_cx: Vec<f32>
+    sector_cy: Vec<f32>
+    active_sectors: i32
+
+    bowling_kills: i32
+    bowling_combo: i32
+    bowling_combo_timer: f32
+    peak_units: i32
+
+    projs: Vec<Projectile>
+    proj_cursor: i32
+    beams: Vec<BeamVfx>
+    rings: Vec<RingVfx>
+    particles: Vec<Particle>
+    particle_cursor: i32
+    floaters: Vec<Floater>
+
+    roster: Vec<RosterEntry>
+    total_red: i32
+    total_blue: i32
+    total_ko: i32
+
+    tb_running: bool
+    tb_elapsed: f32
+    tb_sample_timer: f32
+    tb_start_red: Vec<i32>
+    tb_start_blue: Vec<i32>
+    tb_start_total_red: i32
+    tb_start_total_blue: i32
+    tb_hist_t: Vec<f32>
+    tb_hist_red: Vec<i32>
+    tb_hist_blue: Vec<i32>
+    tb_winner: u8
+    tb_victory_open: bool
+    tb_victory_delay: f32
+    tb_mvp_species: i32
+    tb_mvp_level: i32
+
+    // Pre-allocated scratch buffers (zero per-frame heap churn!)
+    y_head: Vec<i32>
+    y_next: Vec<i32>
+    y_kind: Vec<u8>
+    y_idx: Vec<i32>
+    attacks: Vec<AttackOrder>
+    bowls: Vec<BowlOrder>
+    berries: Vec<BerryOrder>
+    query_buf: Vec<i32>
+
+    rng: std.rand.Rng
+}
+
+priv fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn empty_proj() -> Projectile {
+    Projectile {
+        active: false, owner_idx: -1, owner_species: 0, owner_team: TEAM_NONE,
+        mtype: 0, style: 0, is_fire_blast: false,
+        x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, power: 0.0, radius: 8.0, knockback: 0.0,
+        life: 0.0, max_life: 1.0, status: 0, status_chance: 0.0, spin: 0.0, piercing: false,
+    }
+}
+
+priv fn empty_beam() -> BeamVfx {
+    BeamVfx { active: false, x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, mtype: 0, width: 4.0, life: 0.0, max_life: 1.0, is_lightning: false, seed: 1u32 }
+}
+
+priv fn empty_ring() -> RingVfx {
+    RingVfx { active: false, x: 0.0, y: 0.0, radius: 4.0, max_radius: 40.0, mtype: 0, life: 0.0, max_life: 1.0, filled: false }
+}
+
+priv fn empty_particle() -> Particle {
+    Particle { active: false, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, size: 2.0, life: 0.0, max_life: 1.0, col: poke_war.rl.rgb(255, 255, 255), gravity: 0.0, is_ring: false }
+}
+
+priv fn empty_floater() -> Floater {
+    Floater { active: false, x: 0.0, y: 0.0, vy: 0.0, life: 0.0, max_life: 1.0, text: "", col: poke_war.rl.rgb(255, 255, 255), scale: 1.0 }
+}
+
+// ==================== LIFECYCLE & CAMERA ====================
+
+pub fn BattleSim.init(view_w: i32, view_h: i32, seed: u64) -> BattleSim needs { poke_war.rl.Raylib } {
+    let floaters = Vec.with_capacity<Floater>(MAX_FLOATERS.to_u64())
+    for _i in 0i32..MAX_FLOATERS { floaters.push(empty_floater()) }
+
+    BattleSim {
+        view_w, view_h,
+        time: 0.0, tick_id: 1u32, paused: true, team_battle: false,
+        cam_x: poke_war.terrain.WORLD_W.to_f32() * 0.5,
+        cam_y: poke_war.terrain.WORLD_H.to_f32() * 0.5,
+        cam_zoom: 1.0, target_zoom: 1.0, screen_shake: 0.0, floater_cd: 0.0,
+        terrain: poke_war.terrain.TerrainWorld.init(seed ^ 0x55AA3311u64),
+        units: Vec.with_capacity<Unit>(2048),
+        grid_head: Vec.filled<i32>(HASH_CELLS.to_u64(), -1),
+        grid_next: Vec.filled<i32>(MAX_UNITS.to_u64(), -1),
+        sector_mode: Vec.filled<u8>(SECTOR_COUNT.to_u64(), SECTOR_FLOW),
+        sector_launched: Vec.filled<u8>(SECTOR_COUNT.to_u64(), 0u8),
+        sector_species_mask: Vec.filled<u32>(SECTOR_COUNT.to_u64(), 0u32),
+        sector_count: Vec.filled<i32>(SECTOR_COUNT.to_u64(), 0),
+        sector_red: Vec.filled<i32>(SECTOR_COUNT.to_u64(), 0),
+        sector_blue: Vec.filled<i32>(SECTOR_COUNT.to_u64(), 0),
+        sector_cx: Vec.filled<f32>(SECTOR_COUNT.to_u64(), 0.0),
+        sector_cy: Vec.filled<f32>(SECTOR_COUNT.to_u64(), 0.0),
+        active_sectors: 0,
+        bowling_kills: 0, bowling_combo: 0, bowling_combo_timer: 0.0, peak_units: 0,
+        projs: Vec.filled<Projectile>(MAX_PROJ.to_u64(), empty_proj()),
+        proj_cursor: 0,
+        beams: Vec.filled<BeamVfx>(MAX_BEAMS.to_u64(), empty_beam()),
+        rings: Vec.filled<RingVfx>(MAX_RINGS.to_u64(), empty_ring()),
+        particles: Vec.filled<Particle>(MAX_PARTICLES.to_u64(), empty_particle()),
+        particle_cursor: 0,
+        floaters,
+        roster: Vec.with_capacity<RosterEntry>(32),
+        total_red: 0, total_blue: 0, total_ko: 0,
+        tb_running: false, tb_elapsed: 0.0, tb_sample_timer: 0.0,
+        tb_start_red: Vec.filled<i32>(32, 0),
+        tb_start_blue: Vec.filled<i32>(32, 0),
+        tb_start_total_red: 0, tb_start_total_blue: 0,
+        tb_hist_t: Vec.with_capacity<f32>(MAX_HISTORY.to_u64()),
+        tb_hist_red: Vec.with_capacity<i32>(MAX_HISTORY.to_u64()),
+        tb_hist_blue: Vec.with_capacity<i32>(MAX_HISTORY.to_u64()),
+        tb_winner: TEAM_NONE, tb_victory_open: false, tb_victory_delay: 0.0,
+        tb_mvp_species: -1, tb_mvp_level: 1,
+        y_head: Vec.filled<i32>(Y_BUCKETS.to_u64(), -1),
+        y_next: Vec.filled<i32>((MAX_UNITS + poke_war.terrain.MAX_PROPS).to_u64(), -1),
+        y_kind: Vec.filled<u8>((MAX_UNITS + poke_war.terrain.MAX_PROPS).to_u64(), 0u8),
+        y_idx: Vec.filled<i32>((MAX_UNITS + poke_war.terrain.MAX_PROPS).to_u64(), 0),
+        attacks: Vec.with_capacity<AttackOrder>(2048),
+        bowls: Vec.with_capacity<BowlOrder>(1024),
+        berries: Vec.with_capacity<BerryOrder>(256),
+        query_buf: Vec.with_capacity<i32>(256),
+        rng: std.rand.seeded(seed),
+    }
+}
+
+pub fn BattleSim.resize(mut sim: BattleSim, w: i32, h: i32) {
+    sim.view_w = w
+    sim.view_h = h
+}
+
+pub fn BattleSim.clear(mut sim: BattleSim) needs { poke_war.rl.Raylib } {
+    sim.units.clear()
+    for i in 0..sim.projs.len() { sim.projs[i].active = false }
+    for i in 0..sim.beams.len() { sim.beams[i].active = false }
+    for i in 0..sim.rings.len() { sim.rings[i].active = false }
+    for i in 0..sim.particles.len() { sim.particles[i].active = false }
+    for i in 0..sim.floaters.len() { sim.floaters[i].active = false }
+    sim.terrain.clear()
+    sim.roster.clear()
+    sim.total_red = 0
+    sim.total_blue = 0
+    sim.total_ko = 0
+    sim.bowling_kills = 0
+    sim.bowling_combo = 0
+    sim.bowling_combo_timer = 0.0
+    sim.tb_running = false
+    sim.tb_elapsed = 0.0
+    sim.tb_hist_t.clear()
+    sim.tb_hist_red.clear()
+    sim.tb_hist_blue.clear()
+    sim.tb_winner = TEAM_NONE
+    sim.tb_victory_open = false
+    sim.tb_victory_delay = 0.0
+}
+
+pub fn BattleSim.shutdown(mut sim: BattleSim) needs { poke_war.rl.Raylib } {
+    sim.terrain.unload()
+}
+
+pub fn BattleSim.get_camera(sim: BattleSim) -> poke_war.rl.Camera2D {
+    poke_war.rl.Camera2D {
+        offset: poke_war.rl.vec2(sim.view_w.to_f32() * 0.5, sim.view_h.to_f32() * 0.5),
+        target: poke_war.rl.vec2(sim.cam_x, sim.cam_y),
+        rotation: 0.0,
+        zoom: sim.cam_zoom,
+    }
+}
+
+pub fn BattleSim.screen_to_world(sim: BattleSim, screen_pos: poke_war.rl.Vector2) -> poke_war.rl.Vector2 {
+    let z = std.f32.max(sim.cam_zoom, 0.1)
+    poke_war.rl.vec2(
+        (screen_pos.x - sim.view_w.to_f32() * 0.5) / z + sim.cam_x,
+        (screen_pos.y - sim.view_h.to_f32() * 0.5) / z + sim.cam_y,
+    )
+}
+
+pub fn BattleSim.set_zoom(mut sim: BattleSim, new_zoom: f32) {
+    sim.target_zoom = std.f32.clamp(new_zoom, 0.36, 1.55)
+}
+
+pub fn BattleSim.pan_camera(mut sim: BattleSim, dx_world: f32, dy_world: f32) {
+    sim.cam_x = std.f32.clamp(sim.cam_x + dx_world, 180.0, poke_war.terrain.WORLD_W.to_f32() - 180.0)
+    sim.cam_y = std.f32.clamp(sim.cam_y + dy_world, 140.0, poke_war.terrain.WORLD_H.to_f32() - 140.0)
+}
+
+pub fn BattleSim.reset_camera(mut sim: BattleSim) {
+    sim.cam_x = poke_war.terrain.WORLD_W.to_f32() * 0.5
+    sim.cam_y = poke_war.terrain.WORLD_H.to_f32() * 0.5
+    sim.cam_zoom = 1.0
+    sim.target_zoom = 1.0
+}
+
+// ==================== VFX SPAWNERS ====================
+
+priv fn spawn_particle(
+    mut sim: BattleSim, x: f32, y: f32, vx: f32, vy: f32,
+    size: f32, life: f32, col: poke_war.rl.Color, gravity: f32, is_ring: bool
+) {
+    let idx = sim.particle_cursor.to_u64()
+    sim.particle_cursor = (sim.particle_cursor + 1) % MAX_PARTICLES
+    sim.particles[idx] = Particle { active: true, x, y, vx, vy, size, life, max_life: life, col, gravity, is_ring }
+}
+
+priv fn spawn_burst(mut sim: BattleSim, x: f32, y: f32, col: poke_war.rl.Color, count_in: i32, speed: f32, size: f32) {
+    let count = if sim.units.len() > 3000 && count_in > 4 { (count_in + 1) / 2 } else { count_in }
+    for _i in 0i32..count {
+        let ang = sim.rng.unit_f32() * 6.283185
+        let sp = sim.rng.range_f32(speed * 0.35, speed)
+        let sz = sim.rng.range_f32(size * 0.65, size * 1.25)
+        let lf = sim.rng.range_f32(0.20, 0.48)
+        spawn_particle(mut sim, x, y, std.f32.cos(ang) * sp, std.f32.sin(ang) * sp - 18.0, sz, lf, col, 90.0, false)
+    }
+}
+
+priv fn spawn_ring(mut sim: BattleSim, x: f32, y: f32, max_r: f32, mtype: i32, life: f32, filled: bool) {
+    for i in 0..sim.rings.len() {
+        if !sim.rings[i].active {
+            sim.rings[i] = RingVfx { active: true, x, y, radius: 6.0, max_radius: max_r, mtype, life, max_life: life, filled }
+            return
+        }
+    }
+}
+
+priv fn spawn_beam(mut sim: BattleSim, x0: f32, y0: f32, x1: f32, y1: f32, mtype: i32, width: f32, life: f32, is_lightning: bool) {
+    for i in 0..sim.beams.len() {
+        if !sim.beams[i].active {
+            let sd = sim.rng.next().to_u32()
+            sim.beams[i] = BeamVfx { active: true, x0, y0, x1, y1, mtype, width, life, max_life: life, is_lightning, seed: sd }
+            return
+        }
+    }
+}
+
+priv fn spawn_floater(mut sim: BattleSim, x: f32, y: f32, text: str, col: poke_war.rl.Color, scale: f32, priority: bool) {
+    if !priority && sim.floater_cd > 0.0 { return }
+    if !priority {
+        sim.floater_cd = if sim.units.len() > 1000 { 0.14 } else { 0.08 }
+    }
+    for i in 0..sim.floaters.len() {
+        if !sim.floaters[i].active {
+            let jx = sim.rng.range_f32(-10.0, 10.0)
+            sim.floaters[i] = Floater {
+                active: true, x: x + jx, y, vy: -34.0, life: 0.85, max_life: 0.85,
+                text: text.clone(), col, scale,
+            }
+            return
+        }
+    }
+}
+
+priv fn are_enemies(team_battle: bool, a: Unit, b: Unit) -> bool {
+    if team_battle { a.team != b.team } else { a.species_id != b.species_id }
+}
+
+// ==================== XP, DAMAGE & DOMINO BOWLING ====================
+
+priv fn grant_xp(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank,
+    uidx: i32, amount: f32
+) needs { poke_war.rl.Raylib } {
+    if uidx < 0 || uidx.to_u64() >= sim.units.len() || amount <= 0.0 { return }
+    let ui = uidx.to_u64()
+    if sim.units[ui].fainting { return }
+    sim.units[ui].xp = sim.units[ui].xp + amount
+    let xp = sim.units[ui].xp
+    let new_lv = if xp >= 400.0 { 8 }
+        else if xp >= 300.0 { 7 }
+        else if xp >= 220.0 { 6 }
+        else if xp >= 160.0 { 5 }
+        else if xp >= 120.0 { 4 }
+        else if xp >= 75.0 { 3 }
+        else if xp >= 25.0 { 2 }
+        else { 1 }
+    if new_lv > sim.units[ui].level {
+        sim.units[ui].level = new_lv
+        let sp_max = cat.defs[sim.units[ui].display_species.to_u64()].max_hp
+        let new_max = sp_max * (1.0 + (new_lv - 1).to_f32() * 0.08)
+        let old_max = sim.units[ui].max_hp
+        let nhp = std.f32.min(new_max, sim.units[ui].hp + (new_max - old_max) + sp_max * 0.08)
+        sim.units[ui].max_hp = new_max
+        sim.units[ui].hp = nhp
+        let ux = sim.units[ui].x
+        let uy = sim.units[ui].y
+        spawn_burst(mut sim, ux, uy - 20.0, poke_war.rl.rgb(255, 214, 52), 7, 85.0, 3.8)
+        spawn_floater(mut sim, ux, uy - 36.0, "LV $new_lv!", poke_war.rl.rgb(212, 128, 10), 1.05, false)
+        audio.play(poke_war.audio.SFX_LEVEL_UP, 0.06)
+    }
+}
+
+priv fn launch_unit_bowling(mut sim: BattleSim, vidx: u64, attacker_idx: i32, vx: f32, vy: f32) {
+    sim.units[vidx].launched = true
+    sim.units[vidx].launch_timer = 0.68
+    sim.units[vidx].launch_attacker = attacker_idx
+    sim.units[vidx].kb_vx = vx
+    sim.units[vidx].kb_vy = vy
+    let sx = clampi((sim.units[vidx].x / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_W - 1)
+    let sy = clampi((sim.units[vidx].y / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_H - 1)
+    sim.sector_launched[(sy * SECTOR_W + sx).to_u64()] = 1u8
+}
+
+priv fn apply_damage(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank,
+    attacker_idx: i32, victim_idx: i32,
+    move_type: i32, move_power: f32, knockback: f32,
+    dir_x: f32, dir_y: f32, status: i32, status_chance: f32
+) needs { poke_war.rl.Raylib } {
+    let n = sim.units.len().to_i32()
+    if victim_idx < 0 || victim_idx >= n { return }
+    let vi = victim_idx.to_u64()
+    if sim.units[vi].fainting { return }
+
+    let has_a = attacker_idx >= 0 && attacker_idx < n
+    let v_sp_idx = sim.units[vi].display_species.to_u64()
+    let v_t1 = cat.defs[v_sp_idx].type1
+    let v_t2 = cat.defs[v_sp_idx].type2
+    let v_def = cat.defs[v_sp_idx].defense
+    let v_mass = cat.defs[v_sp_idx].mass
+    let vx_pos = sim.units[vi].x
+    let vy_pos = sim.units[vi].y
+
+    // 1. Authentic Gen-III Pokemon FireRed Element Chart Multiplier!
+    let mult = poke_war.types.multiplier(move_type, v_t1, v_t2)
+    if mult <= 0.001 {
+        spawn_ring(mut sim, vx_pos, vy_pos - 16.0, 22.0, poke_war.types.TYPE_NORMAL, 0.25, false)
+        spawn_floater(mut sim, vx_pos, vy_pos - 34.0, "IMMUNE", poke_war.rl.rgb(128, 136, 152), 0.9, false)
+        audio.play(poke_war.audio.SFX_HIT_IMMUNE, 0.08)
+        return
+    }
+
+    // 2. STAB (1.5x) & Terrain Synergy
+    let stab: f32 = 1.0
+    let terrain_mult: f32 = 1.0
+    let atk: f32 = 22.0
+    if has_a {
+        let ai = attacker_idx.to_u64()
+        let a_sp_idx = sim.units[ai].display_species.to_u64()
+        let a_t1 = cat.defs[a_sp_idx].type1
+        let a_t2 = cat.defs[a_sp_idx].type2
+        if move_type == a_t1 || move_type == a_t2 { stab = 1.5 }
+        let asurf = sim.terrain.surface_at(sim.units[ai].x, sim.units[ai].y)
+        if asurf == poke_war.terrain.SURF_WATER && move_type == poke_war.types.TYPE_WATER { terrain_mult = 1.25 }
+        if asurf == poke_war.terrain.SURF_LAVA && move_type == poke_war.types.TYPE_FIRE { terrain_mult = 1.28 }
+        if asurf == poke_war.terrain.SURF_GRASS && move_type == poke_war.types.TYPE_GRASS { terrain_mult = 1.20 }
+        if asurf == poke_war.terrain.SURF_ICE && move_type == poke_war.types.TYPE_ICE { terrain_mult = 1.22 }
+        atk = cat.defs[a_sp_idx].attack * (1.0 + (sim.units[ai].level - 1).to_f32() * 0.07)
+        if sim.units[ai].status == poke_war.species.STATUS_BURN { atk = atk * 0.80 }
+    }
+    if sim.terrain.surface_at(vx_pos, vy_pos) == poke_war.terrain.SURF_WATER && move_type == poke_war.types.TYPE_ELECTRIC {
+        terrain_mult = terrain_mult * 1.35
+    }
+
+    let def = v_def * (1.0 + (sim.units[vi].level - 1).to_f32() * 0.05)
+    let ratio = std.f32.pow(atk / std.f32.max(def, 6.0), 0.62)
+    let jitter = sim.rng.range_f32(0.92, 1.08)
+    let dmg = move_power * ratio * stab * mult * terrain_mult * jitter
+    let crit = sim.rng.unit_f32() < 0.06
+    if crit { dmg = dmg * 1.55 }
+    if dmg < 1.5 { dmg = 1.5 }
+
+    sim.units[vi].hp = sim.units[vi].hp - dmg
+    sim.units[vi].hit_flash = 1.0
+    sim.units[vi].nap_timer = 0.0
+
+    // Knockback + HECKSWARM DOMINO BOWLING LAUNCH!
+    let kb_scale = if mult >= 2.0 { 1.42 } else if mult < 1.0 { 0.65 } else { 1.0 }
+    let kb = (knockback * kb_scale) / std.f32.max(v_mass, 0.6)
+    sim.units[vi].kb_vx = sim.units[vi].kb_vx + dir_x * kb
+    sim.units[vi].kb_vy = sim.units[vi].kb_vy + dir_y * kb
+    let kvx = sim.units[vi].kb_vx
+    let kvy = sim.units[vi].kb_vy
+    if kvx * kvx + kvy * kvy > 225.0 * 225.0 {
+        launch_unit_bowling(mut sim, vi, attacker_idx, kvx * 1.25, kvy * 1.25)
+    }
+
+    // Status infliction
+    if status != poke_war.species.STATUS_NONE && status_chance > 0.0 && sim.units[vi].status == poke_war.species.STATUS_NONE {
+        let immune = (status == poke_war.species.STATUS_BURN && (v_t1 == poke_war.types.TYPE_FIRE || v_t2 == poke_war.types.TYPE_FIRE)) ||
+                     (status == poke_war.species.STATUS_FREEZE && (v_t1 == poke_war.types.TYPE_ICE || v_t2 == poke_war.types.TYPE_ICE)) ||
+                     (status == poke_war.species.STATUS_PARALYZE && (v_t1 == poke_war.types.TYPE_ELECTRIC || v_t2 == poke_war.types.TYPE_ELECTRIC)) ||
+                     (status == poke_war.species.STATUS_POISON && (v_t1 == poke_war.types.TYPE_POISON || v_t2 == poke_war.types.TYPE_POISON || v_t1 == poke_war.types.TYPE_STEEL || v_t2 == poke_war.types.TYPE_STEEL))
+        if !immune && sim.rng.unit_f32() < status_chance {
+            sim.units[vi].status = status
+            sim.units[vi].status_timer = if status == poke_war.species.STATUS_FREEZE { 2.6 } else { 4.5 }
+            sim.units[vi].status_tick = 0.5
+        }
+    }
+    if move_type == poke_war.types.TYPE_FIRE && sim.units[vi].status == poke_war.species.STATUS_FREEZE {
+        sim.units[vi].status = poke_war.species.STATUS_NONE
+        sim.units[vi].status_timer = 0.0
+    }
+
+    let tcol = poke_war.types.type_color(move_type)
+    if mult >= 2.0 {
+        spawn_burst(mut sim, vx_pos, vy_pos - 16.0, poke_war.rl.rgb(255, 200, 48), 7, 130.0, 4.2)
+        if mult >= 3.9 {
+            spawn_floater(mut sim, vx_pos, vy_pos - 36.0, "4x SUPER!", poke_war.rl.rgb(236, 72, 32), 1.12, false)
+        } else {
+            spawn_floater(mut sim, vx_pos, vy_pos - 34.0, "2x SUPER!", poke_war.rl.rgb(238, 126, 22), 1.0, false)
+        }
+        audio.play(poke_war.audio.SFX_HIT_SUPER, 0.06)
+        sim.screen_shake = std.f32.max(sim.screen_shake, 2.0)
+    } else if mult < 1.0 {
+        spawn_burst(mut sim, vx_pos, vy_pos - 14.0, poke_war.rl.rgba(168, 178, 194, 220), 3, 55.0, 2.5)
+        audio.play(poke_war.audio.SFX_HIT_RESIST, 0.08)
+    } else {
+        spawn_burst(mut sim, vx_pos, vy_pos - 16.0, tcol, 5, 88.0, 3.2)
+        if crit { spawn_floater(mut sim, vx_pos, vy_pos - 34.0, "CRIT!", poke_war.rl.rgb(226, 56, 56), 1.0, false) }
+        audio.play(poke_war.audio.SFX_HIT_NORMAL, 0.12)
+    }
+
+    let killed = sim.units[vi].hp <= 0.0
+    let v_lv = sim.units[vi].level
+    if has_a {
+        let xp_gain = 3.5 + move_power * 0.08
+        if mult >= 2.0 { xp_gain = xp_gain * 1.5 }
+        if killed { xp_gain = xp_gain + 28.0 + v_lv.to_f32() * 6.0 }
+        grant_xp(mut sim, cat, mut audio, attacker_idx, xp_gain)
+    }
+
+    if killed {
+        sim.units[vi].hp = 0.0
+        sim.units[vi].fainting = true
+        sim.units[vi].faint_timer = 0.36
+        sim.total_ko = sim.total_ko + 1
+        spawn_burst(mut sim, vx_pos, vy_pos - 14.0, poke_war.rl.rgba(245, 245, 250, 230), 7, 95.0, 4.0)
+        audio.play(poke_war.audio.SFX_FAINT, 0.10)
+    }
+}
+
+priv fn query_hash_circle(sim: BattleSim, cx: f32, cy: f32, radius: f32, mut out: Vec<i32>, max_out: u64) {
+    out.clear()
+    let x0 = clampi(std.f32.floor((cx - radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+    let x1 = clampi(std.f32.floor((cx + radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+    let y0 = clampi(std.f32.floor((cy - radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+    let y1 = clampi(std.f32.floor((cy + radius) / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+    let r2 = radius * radius
+    for gy in y0..=y1 {
+        let row = gy * HASH_W
+        for gx in x0..=x1 {
+            if out.len() >= max_out { return }
+            let cur = sim.grid_head[(row + gx).to_u64()]
+            while cur >= 0 && out.len() < max_out {
+                let cu = cur.to_u64()
+                if !sim.units[cu].fainting {
+                    let dx = sim.units[cu].x - cx
+                    let dy = sim.units[cu].y - cy
+                    if dx * dx + dy * dy <= r2 { out.push(cur) }
+                }
+                cur = sim.grid_next[cu]
+            }
+        }
+    }
+}
+
+priv fn detonate_explosion(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank,
+    attacker_idx: i32, x: f32, y: f32, radius: f32, power: f32, knockback: f32, mtype: i32
+) needs { poke_war.rl.Raylib } {
+    spawn_ring(mut sim, x, y, radius, mtype, 0.42, true)
+    spawn_ring(mut sim, x, y, radius * 0.72, poke_war.types.TYPE_FIRE, 0.30, false)
+    spawn_burst(mut sim, x, y, poke_war.rl.rgb(255, 134, 34), 18, 220.0, 6.0)
+    spawn_burst(mut sim, x, y, poke_war.rl.rgb(255, 232, 118), 12, 150.0, 4.5)
+    spawn_burst(mut sim, x, y, poke_war.rl.rgba(92, 86, 88, 210), 10, 115.0, 5.5)
+    sim.screen_shake = std.f32.max(sim.screen_shake, 7.0)
+    audio.play(poke_war.audio.SFX_EXPLOSION, 0.08)
+
+    sim.terrain.ignite_area(x, y, radius * 0.85)
+
+    let hits = Vec.with_capacity<i32>(128)
+    query_hash_circle(sim, x, y, radius + 24.0, mut hits, 256)
+
+    let n = sim.units.len().to_i32()
+    for h in 0..hits.len() {
+        let i = hits[h]
+        if i == attacker_idx || i < 0 || i >= n { continue }
+        let ui = i.to_u64()
+        if attacker_idx >= 0 && attacker_idx < n {
+            if !are_enemies(sim.team_battle, sim.units[attacker_idx.to_u64()], sim.units[ui]) { continue }
+        }
+        let dx = sim.units[ui].x - x
+        let dy = sim.units[ui].y - y
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        let sp_r = cat.defs[sim.units[ui].display_species.to_u64()].radius
+        if d <= radius + sp_r {
+            let falloff = 1.0 - 0.42 * std.f32.clamp(d / radius, 0.0, 1.0)
+            let nx = if d > 1.0 { dx / d } else { 1.0 }
+            let ny = if d > 1.0 { dy / d } else { 0.0 }
+            apply_damage(mut sim, cat, mut audio, attacker_idx, i, mtype, power * falloff, knockback * falloff * 1.45,
+                         nx, ny, poke_war.species.STATUS_BURN, 0.25)
+        }
+    }
+
+    let chain_x = Vec.new<f32>()
+    let chain_y = Vec.new<f32>()
+    for i in 0..sim.terrain.props.len() {
+        if !sim.terrain.props[i].active { continue }
+        let px = sim.terrain.props[i].x
+        let py = sim.terrain.props[i].y
+        let pr = sim.terrain.props[i].radius
+        let d = std.f32.hypot(px - x, py - y)
+        if d <= radius + pr {
+            let pt = sim.terrain.props[i].ptype
+            if pt == poke_war.terrain.PROP_TRAP && sim.terrain.props[i].armed {
+                sim.terrain.props[i].armed = false
+                sim.terrain.props[i].active = false
+                sim.terrain.prop_count = sim.terrain.prop_count - 1
+                chain_x.push(px)
+                chain_y.push(py)
+            } else if pt == poke_war.terrain.PROP_WALL || pt == poke_war.terrain.PROP_TREE {
+                sim.terrain.props[i].hp = sim.terrain.props[i].hp - power * 0.9
+                sim.terrain.props[i].hit_flash = 1.0
+                sim.terrain.props[i].shake = 1.0
+                if sim.terrain.props[i].hp <= 0.0 {
+                    sim.terrain.props[i].active = false
+                    sim.terrain.prop_count = sim.terrain.prop_count - 1
+                    let bc = if pt == poke_war.terrain.PROP_TREE { poke_war.rl.rgb(78, 162, 72) } else { poke_war.rl.rgb(142, 138, 144) }
+                    spawn_burst(mut sim, px, py - 14.0, bc, 10, 130.0, 4.5)
+                }
+            }
+        }
+    }
+    for c in 0..chain_x.len() {
+        detonate_explosion(mut sim, cat, mut audio, attacker_idx, chain_x[c], chain_y[c], 102.0, 72.0, 420.0, poke_war.types.TYPE_ELECTRIC)
+    }
+}
+
+priv fn conduct_water_lightning(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank,
+    attacker_idx: i32, sx: f32, sy: f32, power: f32
+) needs { poke_war.rl.Raylib } {
+    if sim.terrain.surface_at(sx, sy) != poke_war.terrain.SURF_WATER { return }
+    let near = Vec.with_capacity<i32>(64)
+    query_hash_circle(sim, sx, sy, 165.0, mut near, 64)
+    let chains = 0i32
+    let n = sim.units.len().to_i32()
+    for k in 0..near.len() {
+        if chains >= 5 { break }
+        let i = near[k]
+        if i == attacker_idx || i < 0 || i >= n { continue }
+        let ui = i.to_u64()
+        if attacker_idx >= 0 && attacker_idx < n {
+            if !are_enemies(sim.team_battle, sim.units[attacker_idx.to_u64()], sim.units[ui]) { continue }
+        }
+        let ux = sim.units[ui].x
+        let uy = sim.units[ui].y
+        if sim.terrain.surface_at(ux, uy) != poke_war.terrain.SURF_WATER { continue }
+        let dx = ux - sx
+        let dy = uy - sy
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d > 12.0 {
+            spawn_beam(mut sim, sx, sy - 8.0, ux, uy - 12.0, poke_war.types.TYPE_ELECTRIC, 3.2, 0.24, true)
+            apply_damage(mut sim, cat, mut audio, attacker_idx, i, poke_war.types.TYPE_ELECTRIC,
+                         power * 0.65, 95.0, dx / d, dy / d, poke_war.species.STATUS_PARALYZE, 0.35)
+            chains = chains + 1
+        }
+    }
+}
+
+priv fn spawn_proj(
+    mut sim: BattleSim, owner_idx: i32, mtype: i32, style: i32, power: f32,
+    range: f32, speed: f32, radius: f32, knockback: f32, status: i32, status_chance: f32,
+    x: f32, y: f32, vx: f32, vy: f32, is_fire_blast: bool
+) {
+    let idx = sim.proj_cursor
+    for k in 0i32..16i32 {
+        let cand = (sim.proj_cursor + k) % MAX_PROJ
+        if !sim.projs[cand.to_u64()].active { idx = cand; break }
+    }
+    sim.proj_cursor = (idx + 1) % MAX_PROJ
+    let u = sim.units[owner_idx.to_u64()]
+    let lf = std.f32.clamp((range * 1.25) / std.f32.max(speed, 120.0), 0.35, 1.45)
+    sim.projs[idx.to_u64()] = Projectile {
+        active: true, owner_idx, owner_species: u.species_id, owner_team: u.team,
+        mtype, style, is_fire_blast, x, y, vx, vy, power, radius, knockback,
+        life: lf, max_life: lf, status, status_chance,
+        spin: sim.rng.range_f32(0.0, 6.28),
+        piercing: style == poke_war.species.MOVE_STYLE_STREAM,
+    }
+}
+
+priv fn choose_move_by_xp(mut rng: std.rand.Rng, cat: poke_war.species.SpeciesCatalog, u: Unit, target: Unit, dist: f32) -> i32 {
+    let u_sp = u.display_species.to_u64()
+    let t_sp = target.display_species.to_u64()
+    if cat.defs[u_sp].moves[0].style == poke_war.species.MOVE_STYLE_TRANSFORM { return 0 }
+
+    let roll = rng.unit_f32()
+    let pick = if u.xp >= 160.0 {
+        if roll < 0.34 { 3 } else if roll < 0.74 { 2 } else if roll < 0.90 { 1 } else { 0 }
+    } else if u.xp >= 75.0 {
+        if roll < 0.14 { 3 } else if roll < 0.58 { 2 } else if roll < 0.82 { 1 } else { 0 }
+    } else if u.xp >= 25.0 {
+        if roll < 0.16 { 2 } else if roll < 0.66 { 1 } else { 0 }
+    } else {
+        if roll < 0.24 { 1 } else { 0 }
+    }
+
+    let t1 = cat.defs[t_sp].type1
+    let t2 = cat.defs[t_sp].type2
+    if poke_war.types.multiplier(cat.defs[u_sp].moves[pick.to_u64()].mtype, t1, t2) <= 0.001 {
+        for k in 1i32..4i32 {
+            let ku = k.to_u64()
+            if u.xp >= cat.defs[u_sp].moves[ku].min_xp.to_f32() * 0.4 || k == 1 {
+                if poke_war.types.multiplier(cat.defs[u_sp].moves[ku].mtype, t1, t2) > 0.01 {
+                    pick = k
+                    break
+                }
+            }
+        }
+    }
+
+    if dist > cat.defs[u_sp].moves[pick.to_u64()].range {
+        let k = 3i32
+        while k >= 0 {
+            let ku = k.to_u64()
+            if (u.xp >= cat.defs[u_sp].moves[ku].min_xp.to_f32() * 0.5 || k <= 1) && dist <= cat.defs[u_sp].moves[ku].range {
+                if poke_war.types.multiplier(cat.defs[u_sp].moves[ku].mtype, t1, t2) > 0.01 {
+                    return k
+                }
+            }
+            k = k - 1
+        }
+    }
+    pick
+}
+
+priv fn execute_move(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank,
+    uidx: i32, tidx: i32, move_idx: i32
+) needs { poke_war.rl.Raylib } {
+    let n = sim.units.len().to_i32()
+    if uidx < 0 || uidx >= n || tidx < 0 || tidx >= n { return }
+    let ui = uidx.to_u64()
+    let ti = tidx.to_u64()
+    if sim.units[ui].fainting || sim.units[ti].fainting { return }
+
+    let sp_i = sim.units[ui].display_species.to_u64()
+    let mi = move_idx.to_u64()
+    let mv_name = cat.defs[sp_i].moves[mi].name.clone()
+    let mv_type = cat.defs[sp_i].moves[mi].mtype
+    let mv_style = cat.defs[sp_i].moves[mi].style
+    let mv_power = cat.defs[sp_i].moves[mi].power
+    let mv_range = cat.defs[sp_i].moves[mi].range
+    let mv_cd = cat.defs[sp_i].moves[mi].cooldown
+    let mv_speed = cat.defs[sp_i].moves[mi].speed
+    let mv_radius = cat.defs[sp_i].moves[mi].radius
+    let mv_kb = cat.defs[sp_i].moves[mi].knockback
+    let mv_status = cat.defs[sp_i].moves[mi].status
+    let mv_schance = cat.defs[sp_i].moves[mi].status_chance
+    let mv_burst = cat.defs[sp_i].moves[mi].burst_count
+
+    let ux = sim.units[ui].x
+    let uy = sim.units[ui].y
+    let tx = sim.units[ti].x
+    let ty = sim.units[ti].y
+    let dx = tx - ux
+    let dy = ty - uy
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    let nx = if dist > 0.5 { dx / dist } else { sim.units[ui].facing_x }
+    let ny = if dist > 0.5 { dy / dist } else { 0.0 }
+
+    sim.units[ui].facing_x = if nx >= 0.0 { 1.0 } else { -1.0 }
+    let cd_jit = sim.rng.range_f32(0.88, 1.14)
+    let cd = mv_cd * cd_jit
+    sim.units[ui].attack_cd = if sim.units[ui].status == poke_war.species.STATUS_PARALYZE { cd * 1.38 } else { cd }
+
+    if move_idx == 3 && mv_style != poke_war.species.MOVE_STYLE_TRANSFORM {
+        spawn_floater(mut sim, ux, uy - 42.0, mv_name, poke_war.types.type_color(mv_type), 0.96, false)
+    }
+
+    if mv_style == poke_war.species.MOVE_STYLE_METRONOME {
+        let pick = sim.rng.below(6)
+        if pick == 0 {
+            mv_name = "Fire Blast"; mv_type = poke_war.types.TYPE_FIRE; mv_style = poke_war.species.MOVE_STYLE_PROJECTILE
+            mv_power = 46.0; mv_range = 260.0; mv_speed = 320.0; mv_radius = 28.0; mv_kb = 280.0; mv_status = poke_war.species.STATUS_BURN; mv_schance = 0.5; mv_burst = 1
+        } else if pick == 1 {
+            mv_name = "Thunder"; mv_type = poke_war.types.TYPE_ELECTRIC; mv_style = poke_war.species.MOVE_STYLE_LIGHTNING
+            mv_power = 48.0; mv_range = 260.0; mv_speed = 480.0; mv_radius = 44.0; mv_kb = 240.0; mv_status = poke_war.species.STATUS_PARALYZE; mv_schance = 0.5; mv_burst = 1
+        } else if pick == 2 {
+            mv_name = "Blizzard"; mv_type = poke_war.types.TYPE_ICE; mv_style = poke_war.species.MOVE_STYLE_AOE_RING
+            mv_power = 44.0; mv_range = 180.0; mv_speed = 280.0; mv_radius = 120.0; mv_kb = 250.0; mv_status = poke_war.species.STATUS_FREEZE; mv_schance = 0.5; mv_burst = 1
+        } else if pick == 3 {
+            mv_name = "Hydro Pump"; mv_type = poke_war.types.TYPE_WATER; mv_style = poke_war.species.MOVE_STYLE_STREAM
+            mv_power = 44.0; mv_range = 240.0; mv_speed = 420.0; mv_radius = 18.0; mv_kb = 300.0; mv_status = poke_war.species.STATUS_NONE; mv_schance = 0.0; mv_burst = 6
+        } else if pick == 4 {
+            mv_name = "Hyper Beam"; mv_type = poke_war.types.TYPE_NORMAL; mv_style = poke_war.species.MOVE_STYLE_BEAM
+            mv_power = 56.0; mv_range = 280.0; mv_speed = 540.0; mv_radius = 24.0; mv_kb = 340.0; mv_status = poke_war.species.STATUS_NONE; mv_schance = 0.0; mv_burst = 1
+        } else {
+            mv_name = "Shadow Ball"; mv_type = poke_war.types.TYPE_GHOST; mv_style = poke_war.species.MOVE_STYLE_PROJECTILE
+            mv_power = 42.0; mv_range = 250.0; mv_speed = 350.0; mv_radius = 22.0; mv_kb = 230.0; mv_status = poke_war.species.STATUS_NONE; mv_schance = 0.0; mv_burst = 1
+        }
+        spawn_floater(mut sim, ux, uy - 42.0, mv_name, poke_war.types.type_color(mv_type), 0.92, false)
+    }
+
+    if mv_type == poke_war.types.TYPE_FIRE { audio.play(poke_war.audio.SFX_FIRE, 0.12) }
+    else if mv_type == poke_war.types.TYPE_WATER { audio.play(poke_war.audio.SFX_WATER, 0.12) }
+    else if mv_type == poke_war.types.TYPE_ELECTRIC { audio.play(poke_war.audio.SFX_ELECTRIC, 0.12) }
+    else if mv_type == poke_war.types.TYPE_ICE { audio.play(poke_war.audio.SFX_ICE, 0.12) }
+    else if mv_type == poke_war.types.TYPE_PSYCHIC || mv_type == poke_war.types.TYPE_GHOST { audio.play(poke_war.audio.SFX_PSYCHIC, 0.12) }
+
+    let sp_rad = cat.defs[sp_i].radius
+    let sp_scale = cat.defs[sp_i].scale
+    let mouth_h = if cat.sprites[sp_i].loaded { cat.sprites[sp_i].trim_h.to_f32() * 0.65 * sp_scale } else { 24.0 }
+    let cast_x = ux + nx * (sp_rad * 0.78)
+    let cast_y = uy - mouth_h + ny * (sp_rad * 0.25)
+
+    if mv_style == poke_war.species.MOVE_STYLE_TRANSFORM {
+        let copied_sp = sim.units[ti].display_species
+        sim.units[ui].display_species = copied_sp
+        sim.units[ui].is_ditto_copy = true
+        let mhp = cat.defs[copied_sp.to_u64()].max_hp * 0.82
+        sim.units[ui].max_hp = mhp
+        sim.units[ui].hp = mhp
+        spawn_burst(mut sim, ux, uy - 16.0, poke_war.rl.rgb(242, 152, 222), 12, 110.0, 4.5)
+        spawn_ring(mut sim, ux, uy - 14.0, 34.0, poke_war.types.TYPE_PSYCHIC, 0.35, false)
+        spawn_floater(mut sim, ux, uy - 38.0, "TRANSFORM!", poke_war.rl.rgb(216, 98, 192), 0.95, false)
+        audio.play(poke_war.audio.SFX_PSYCHIC, 0.10)
+    } else if mv_style == poke_war.species.MOVE_STYLE_MELEE {
+        sim.units[ui].lunge_x = nx * 13.0
+        sim.units[ui].lunge_y = ny * 11.0
+        apply_damage(mut sim, cat, mut audio, uidx, tidx, mv_type, mv_power, mv_kb, nx, ny, mv_status, mv_schance)
+        if mv_radius >= 20.0 {
+            spawn_ring(mut sim, tx, ty - 14.0, mv_radius * 1.4, mv_type, 0.22, false)
+        }
+    } else if mv_style == poke_war.species.MOVE_STYLE_DASH {
+        sim.units[ui].kb_vx = sim.units[ui].kb_vx + nx * (mv_speed * 0.58)
+        sim.units[ui].kb_vy = sim.units[ui].kb_vy + ny * (mv_speed * 0.58)
+        sim.units[ui].lunge_x = nx * 16.0
+        sim.units[ui].lunge_y = ny * 12.0
+        spawn_burst(mut sim, ux, uy - 12.0, poke_war.types.type_color(mv_type), 6, 80.0, 3.5)
+        if dist <= mv_range + 18.0 {
+            apply_damage(mut sim, cat, mut audio, uidx, tidx, mv_type, mv_power, mv_kb, nx, ny, mv_status, mv_schance)
+        }
+        if mv_type == poke_war.types.TYPE_FIRE { sim.terrain.ignite_area(tx, ty, 34.0) }
+    } else if mv_style == poke_war.species.MOVE_STYLE_PROJECTILE {
+        sim.units[ui].lunge_x = nx * 7.0
+        sim.units[ui].lunge_y = ny * 6.0
+        let is_fb = mv_name == "Fire Blast"
+        spawn_proj(mut sim, uidx, mv_type, mv_style, mv_power, mv_range, mv_speed, mv_radius, mv_kb, mv_status, mv_schance,
+                   cast_x, cast_y, nx * mv_speed, ny * mv_speed, is_fb)
+    } else if mv_style == poke_war.species.MOVE_STYLE_SPREAD {
+        sim.units[ui].lunge_x = nx * 7.0
+        sim.units[ui].lunge_y = ny * 6.0
+        let cnt = if mv_burst > 1 { mv_burst } else { 3 }
+        let base_ang = std.f32.atan2(ny, nx)
+        let sub_power = mv_power / std.f32.pow(cnt.to_f32(), 0.55)
+        for k in 0i32..cnt {
+            let frac = if cnt > 1 { k.to_f32() / (cnt - 1).to_f32() - 0.5 } else { 0.0 }
+            let a = base_ang + frac * 0.42 + sim.rng.range_f32(-0.04, 0.04)
+            let spd = mv_speed * sim.rng.range_f32(0.92, 1.08)
+            spawn_proj(mut sim, uidx, mv_type, mv_style, sub_power, mv_range, mv_speed, mv_radius, mv_kb, mv_status, mv_schance,
+                       cast_x, cast_y, std.f32.cos(a) * spd, std.f32.sin(a) * spd, false)
+        }
+    } else if mv_style == poke_war.species.MOVE_STYLE_STREAM {
+        sim.units[ui].lunge_x = nx * 6.0
+        sim.units[ui].lunge_y = ny * 5.0
+        let cnt = if mv_burst > 2 { mv_burst } else { 5 }
+        let base_ang = std.f32.atan2(ny, nx)
+        let sub_power = mv_power / (cnt.to_f32() * 0.55)
+        for k in 0i32..cnt {
+            let a = base_ang + sim.rng.range_f32(-0.14, 0.14)
+            let spd = mv_speed * (0.72 + 0.08 * k.to_f32())
+            spawn_proj(mut sim, uidx, mv_type, mv_style, sub_power, mv_range, mv_speed, mv_radius, mv_kb, mv_status, mv_schance,
+                       cast_x + nx * (k.to_f32() * 5.0), cast_y + ny * (k.to_f32() * 5.0),
+                       std.f32.cos(a) * spd, std.f32.sin(a) * spd, false)
+        }
+    } else if mv_style == poke_war.species.MOVE_STYLE_BEAM {
+        let beam_len = mv_range * 1.12
+        let ex = cast_x + nx * beam_len
+        let ey = cast_y + ny * beam_len
+        sim.units[ui].lunge_x = -nx * 7.0
+        sim.units[ui].lunge_y = -ny * 5.0
+        spawn_beam(mut sim, cast_x, cast_y, ex, ey, mv_type, mv_radius * 0.75, 0.34, false)
+        sim.screen_shake = std.f32.max(sim.screen_shake, 3.6)
+
+        let near = Vec.with_capacity<i32>(160)
+        query_hash_circle(sim, (cast_x + ex) * 0.5, (cast_y + ey) * 0.5, beam_len * 0.55 + 32.0, mut near, 160)
+        for k in 0..near.len() {
+            let i = near[k]
+            if i == uidx { continue }
+            let oi = i.to_u64()
+            if !are_enemies(sim.team_battle, sim.units[ui], sim.units[oi]) { continue }
+            let ox = sim.units[oi].x - cast_x
+            let oy = (sim.units[oi].y - 14.0) - cast_y
+            let proj = std.f32.clamp(ox * nx + oy * ny, 0.0, beam_len)
+            let cx = cast_x + nx * proj
+            let cy = cast_y + ny * proj
+            let ddx = sim.units[oi].x - cx
+            let ddy = (sim.units[oi].y - 14.0) - cy
+            let hit_r = mv_radius + cat.defs[sim.units[oi].display_species.to_u64()].radius * 0.85
+            if ddx * ddx + ddy * ddy <= hit_r * hit_r {
+                let opx = sim.units[oi].x
+                let opy = sim.units[oi].y
+                apply_damage(mut sim, cat, mut audio, uidx, i, mv_type, mv_power, mv_kb * 1.25, nx, ny, mv_status, mv_schance)
+                if mv_type == poke_war.types.TYPE_ICE { sim.terrain.freeze_area(opx, opy, 38.0) }
+            }
+        }
+    } else if mv_style == poke_war.species.MOVE_STYLE_LIGHTNING {
+        let sky_bolt = mv_radius >= 35.0
+        let sx = if sky_bolt { tx + sim.rng.range_f32(-16.0, 16.0) } else { cast_x }
+        let sy = if sky_bolt { std.f32.max(64.0, ty - 210.0) } else { cast_y }
+        if sky_bolt {
+            spawn_burst(mut sim, sx, sy, poke_war.rl.rgba(92, 98, 114, 210), 4, 42.0, 6.0)
+            spawn_burst(mut sim, sx, sy, poke_war.rl.rgba(255, 232, 96, 240), 4, 52.0, 3.5)
+        }
+        spawn_beam(mut sim, sx, sy, tx, ty - 14.0, poke_war.types.TYPE_ELECTRIC, if sky_bolt { 6.0 } else { 3.6 }, 0.28, true)
+        spawn_ring(mut sim, tx, ty - 10.0, mv_radius * 1.15, poke_war.types.TYPE_ELECTRIC, 0.28, false)
+
+        let near = Vec.with_capacity<i32>(96)
+        query_hash_circle(sim, tx, ty, mv_radius + 24.0, mut near, 96)
+        for k in 0..near.len() {
+            let i = near[k]
+            if i == uidx { continue }
+            if !are_enemies(sim.team_battle, sim.units[ui], sim.units[i.to_u64()]) { continue }
+            let fall = if i == tidx { 1.0 } else { 0.72 }
+            apply_damage(mut sim, cat, mut audio, uidx, i, poke_war.types.TYPE_ELECTRIC, mv_power * fall, mv_kb * fall, nx, ny, mv_status, mv_schance)
+        }
+        conduct_water_lightning(mut sim, cat, mut audio, uidx, tx, ty, mv_power)
+    } else if mv_style == poke_war.species.MOVE_STYLE_AOE_RING {
+        let cx = if mv_type == poke_war.types.TYPE_PSYCHIC { tx } else { ux }
+        let cy = if mv_type == poke_war.types.TYPE_PSYCHIC { ty } else { uy }
+        spawn_ring(mut sim, cx, cy - 6.0, mv_radius, mv_type, 0.42, true)
+        spawn_burst(mut sim, cx, cy - 10.0, poke_war.types.type_color(mv_type), 14, 155.0, 4.5)
+        sim.screen_shake = std.f32.max(sim.screen_shake, 4.2)
+
+        if mv_type == poke_war.types.TYPE_FIRE { sim.terrain.ignite_area(cx, cy, mv_radius * 0.85) }
+        if mv_type == poke_war.types.TYPE_ICE { sim.terrain.freeze_area(cx, cy, mv_radius * 0.85) }
+        if mv_type == poke_war.types.TYPE_WATER { sim.terrain.cool_lava_area(cx, cy, mv_radius * 0.85) }
+        if mv_type == poke_war.types.TYPE_ELECTRIC { conduct_water_lightning(mut sim, cat, mut audio, uidx, cx, cy, mv_power * 0.8) }
+
+        let near = Vec.with_capacity<i32>(160)
+        query_hash_circle(sim, cx, cy, mv_radius + 26.0, mut near, 160)
+        for k in 0..near.len() {
+            let i = near[k]
+            if i == uidx { continue }
+            let oi = i.to_u64()
+            if !are_enemies(sim.team_battle, sim.units[ui], sim.units[oi]) { continue }
+            let ox = sim.units[oi].x - cx
+            let oy = sim.units[oi].y - cy
+            let d = std.f32.sqrt(ox * ox + oy * oy)
+            let onx = if d > 1.0 { ox / d } else { nx }
+            let ony = if d > 1.0 { oy / d } else { ny }
+            apply_damage(mut sim, cat, mut audio, uidx, i, mv_type, mv_power, mv_kb * 1.25, onx, ony, mv_status, mv_schance)
+        }
+        if mv_type == poke_war.types.TYPE_GROUND || mv_type == poke_war.types.TYPE_FIGHTING || mv_type == poke_war.types.TYPE_FIRE {
+            for i in 0..sim.terrain.props.len() {
+                if !sim.terrain.props[i].active { continue }
+                let pt = sim.terrain.props[i].ptype
+                if pt != poke_war.terrain.PROP_WALL && pt != poke_war.terrain.PROP_TREE { continue }
+                if std.f32.hypot(sim.terrain.props[i].x - cx, sim.terrain.props[i].y - cy) <= mv_radius + sim.terrain.props[i].radius {
+                    sim.terrain.props[i].hp = sim.terrain.props[i].hp - mv_power * 0.65
+                    sim.terrain.props[i].hit_flash = 1.0
+                    sim.terrain.props[i].shake = 1.0
+                    if sim.terrain.props[i].hp <= 0.0 {
+                        sim.terrain.props[i].active = false
+                        sim.terrain.prop_count = sim.terrain.prop_count - 1
+                    }
+                }
+            }
+        }
+    } else if mv_style == poke_war.species.MOVE_STYLE_EXPLOSION {
+        sim.units[ui].hp = 0.0
+        sim.units[ui].fainting = true
+        sim.units[ui].faint_timer = 0.25
+        sim.total_ko = sim.total_ko + 1
+        detonate_explosion(mut sim, cat, mut audio, uidx, ux, uy - 10.0, mv_radius, mv_power, mv_kb * 1.35, mv_type)
+    }
+}
+
+// ==================== SPAWNING, PAINTING & SWARM SURGE ====================
+
+pub fn BattleSim.spawn_unit(mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, species_id: i32, x: f32, y: f32, team: u8) -> i32 {
+    if species_id < 0 || species_id >= poke_war.species.MAX_SPECIES { return -1 }
+    if sim.units.len().to_i32() >= MAX_UNITS { return -1 }
+
+    let sp_i = species_id.to_u64()
+    let max_hp = cat.defs[sp_i].max_hp
+    let accent = cat.defs[sp_i].accent
+    let cx = std.f32.clamp(x, 28.0, poke_war.terrain.WORLD_W.to_f32() - 28.0)
+    let cy = std.f32.clamp(y, 28.0, poke_war.terrain.WORLD_H.to_f32() - 28.0)
+    let facing = if team == TEAM_RED { 1.0 }
+        else if team == TEAM_BLUE { -1.0 }
+        else if cx < poke_war.terrain.WORLD_W.to_f32() * 0.5 { 1.0 }
+        else { -1.0 }
+    let flank = if (sim.rng.next() & 1u64) != 0u64 { 1 } else { -1 }
+    let acd = sim.rng.range_f32(0.15, 0.60)
+    let hop = sim.rng.range_f32(0.0, 6.28)
+
+    let slot = sim.units.len().to_i32()
+    sim.units.push(Unit {
+        fainting: false, launched: false, is_ditto_copy: false,
+        species_id, display_species: species_id, team, status: poke_war.species.STATUS_NONE,
+        level: 1, flank_dir: flank,
+        x: cx, y: cy, vx: 0.0, vy: 0.0, kb_vx: 0.0, kb_vy: 0.0, lunge_x: 0.0, lunge_y: 0.0,
+        facing_x: facing, hop_phase: hop, spin_angle: 0.0,
+        hp: max_hp, max_hp, xp: 0.0, attack_cd: acd, hit_flash: 0.0, faint_timer: 0.0,
+        nap_timer: 0.0, ripple_timer: 0.0, status_timer: 0.0, status_tick: 0.0, launch_timer: 0.0,
+        launch_attacker: -1, bowl_hit_tick: 0u32,
+    })
+    if sim.units.len().to_i32() > sim.peak_units { sim.peak_units = sim.units.len().to_i32() }
+    if sim.units.len() < 1200 {
+        spawn_burst(mut sim, cx, cy - 10.0, accent, 3, 44.0, 2.8)
+    }
+    slot
+}
+
+pub fn BattleSim.paint_units(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank,
+    species_id: i32, wx: f32, wy: f32, brush_radius: f32
+) needs { poke_war.rl.Raylib } {
+    if species_id < 0 || species_id >= poke_war.species.MAX_SPECIES { return }
+    let sp_rad = cat.defs[species_id.to_u64()].radius
+    let spacing = sp_rad * 1.48
+    let attempts: i32 = if brush_radius > 90.0 { 24 } else if brush_radius > 45.0 { 9 } else if brush_radius > 28.0 { 4 } else { 1 }
+    let mid = poke_war.terrain.WORLD_W.to_f32() * 0.5
+    let team = if sim.team_battle { if wx < mid { TEAM_RED } else { TEAM_BLUE } } else { TEAM_NONE }
+
+    let spawned_any = false
+    let md2 = (spacing * 0.85) * (spacing * 0.85)
+    for a in 0i32..attempts {
+        if sim.units.len().to_i32() >= MAX_UNITS { break }
+        let px = wx
+        let py = wy
+        if a > 0 || brush_radius > 24.0 {
+            let ang = sim.rng.unit_f32() * 6.283185
+            let dist = std.f32.sqrt(sim.rng.unit_f32()) * std.f32.max(0.0, brush_radius - sp_rad * 0.4)
+            px = wx + std.f32.cos(ang) * dist
+            py = wy + std.f32.sin(ang) * dist
+        }
+        if sim.team_battle {
+            if team == TEAM_RED && px > mid - 18.0 { px = mid - 18.0 }
+            if team == TEAM_BLUE && px < mid + 18.0 { px = mid + 18.0 }
+        }
+        if px < 28.0 || px > poke_war.terrain.WORLD_W.to_f32() - 28.0 ||
+           py < 28.0 || py > poke_war.terrain.WORLD_H.to_f32() - 28.0 { continue }
+
+        let crowded = false
+        if sim.units.len() < 256 {
+            for i in 0..sim.units.len() {
+                if sim.units[i].fainting { continue }
+                let dx = sim.units[i].x - px
+                let dy = sim.units[i].y - py
+                if dx * dx + dy * dy < md2 { crowded = true; break }
+            }
+        } else {
+            let cx = clampi((px / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+            let cy = clampi((py / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+            for oy in -1i32..=1i32 {
+                let ny = cy + oy
+                if ny < 0 || ny >= HASH_H || crowded { continue }
+                for ox in -1i32..=1i32 {
+                    let nx = cx + ox
+                    if nx < 0 || nx >= HASH_W || crowded { continue }
+                    let cur = sim.grid_head[(ny * HASH_W + nx).to_u64()]
+                    let checks = 0i32
+                    while cur >= 0 && checks < 8 {
+                        let cu = cur.to_u64()
+                        let dx = sim.units[cu].x - px
+                        let dy = sim.units[cu].y - py
+                        if dx * dx + dy * dy < md2 { crowded = true; break }
+                        cur = sim.grid_next[cu]
+                        checks = checks + 1
+                    }
+                }
+            }
+        }
+        if !crowded {
+            if sim.spawn_unit(cat, species_id, px, py, team) >= 0 { spawned_any = true }
+        }
+    }
+    if spawned_any {
+        audio.play(poke_war.audio.SFX_PLACE, 0.14)
+        sim.rebuild_roster()
+    }
+}
+
+pub fn BattleSim.swarm_surge(mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank, count: i32) needs { poke_war.rl.Raylib } {
+    let surge_pokes: [i32; 12] = [0, 2, 4, 6, 1, 3, 5, 11, 16, 17, 18, 27]
+    let mid_x = poke_war.terrain.WORLD_W.to_f32() * 0.5
+    let mid_y = poke_war.terrain.WORLD_H.to_f32() * 0.5
+
+    if sim.team_battle {
+        let per_side = count / 2
+        for i in 0i32..per_side {
+            if sim.units.len().to_i32() >= MAX_UNITS { break }
+            let sp_r = if (i % 18) == 0 { 1 } else if (i % 25) == 0 { 11 } else if (i % 2) == 0 { 0 } else { 4 }
+            let rx = mid_x - sim.rng.range_f32(120.0, 1180.0)
+            let ry = mid_y + sim.rng.range_f32(-720.0, 720.0)
+            let idx_r = sim.spawn_unit(cat, sp_r, rx, ry, TEAM_RED)
+            if idx_r >= 0 && (i % 7) == 0 {
+                sim.units[idx_r.to_u64()].xp = 90.0
+                sim.units[idx_r.to_u64()].level = 3
+            }
+
+            let sp_b = if (i % 18) == 0 { 3 } else if (i % 35) == 0 { 27 } else if (i % 2) == 0 { 2 } else { 6 }
+            let bx = mid_x + sim.rng.range_f32(120.0, 1180.0)
+            let by = mid_y + sim.rng.range_f32(-720.0, 720.0)
+            let idx_b = sim.spawn_unit(cat, sp_b, bx, by, TEAM_BLUE)
+            if idx_b >= 0 && (i % 7) == 0 {
+                sim.units[idx_b.to_u64()].xp = 90.0
+                sim.units[idx_b.to_u64()].level = 3
+            }
+        }
+    } else {
+        let cx_arr: [f32; 4] = [mid_x - 620.0, mid_x + 620.0, mid_x - 620.0, mid_x + 620.0]
+        let cy_arr: [f32; 4] = [mid_y - 340.0, mid_y - 340.0, mid_y + 340.0, mid_y + 340.0]
+        let f_base: [i32; 4] = [0, 2, 4, 6]
+        let f_ace: [i32; 4] = [1, 3, 5, 27]
+        for i in 0i32..count {
+            if sim.units.len().to_i32() >= MAX_UNITS { break }
+            let f = (i % 4).to_u64()
+            let sp = if (i % 24) == 0 { f_ace[f] }
+                else if (i % 19) == 0 { surge_pokes[sim.rng.below(12)] }
+                else { f_base[f] }
+            let ang = sim.rng.unit_f32() * 6.283185
+            let rad = std.f32.sqrt(sim.rng.unit_f32()) * 390.0
+            let idx = sim.spawn_unit(cat, sp, cx_arr[f] + std.f32.cos(ang) * rad, cy_arr[f] + std.f32.sin(ang) * rad, TEAM_NONE)
+            if idx >= 0 && (i % 8) == 0 {
+                let ui = idx.to_u64()
+                sim.units[ui].xp = if (i % 24) == 0 { 175.0 } else { 85.0 }
+                sim.units[ui].level = if (i % 24) == 0 { 5 } else { 3 }
+            }
+        }
+    }
+    if sim.units.len() >= 600 && sim.target_zoom > 0.56 {
+        sim.target_zoom = 0.52
+    }
+    sim.rebuild_roster()
+    audio.play(poke_war.audio.SFX_LEVEL_UP, 0.0)
+}
+
+pub fn BattleSim.erase(mut sim: BattleSim, mut audio: poke_war.audio.AudioBank, wx: f32, wy: f32, brush_radius: f32) needs { poke_war.rl.Raylib } {
+    let r = std.f32.max(brush_radius, 22.0)
+    let r2 = r * r
+    let erased = false
+    let i: u64 = 0
+    while i < sim.units.len() {
+        let dx = sim.units[i].x - wx
+        let dy = (sim.units[i].y - 12.0) - wy
+        if dx * dx + dy * dy <= r2 {
+            let last = sim.units.len() - 1
+            if i < last { sim.units[i] = sim.units[last] }
+            let _ = try { sim.units.pop()? } catch { _ => sim.units[0] }
+            erased = true
+        } else {
+            i = i + 1
+        }
+    }
+    sim.terrain.erase(wx, wy, r)
+    if erased {
+        audio.play(poke_war.audio.SFX_ERASE, 0.10)
+        sim.rebuild_roster()
+    }
+}
+
+pub fn BattleSim.set_team_battle(mut sim: BattleSim, enabled: bool) {
+    if sim.team_battle == enabled { return }
+    sim.team_battle = enabled
+    sim.tb_running = false
+    sim.tb_victory_open = false
+    sim.tb_winner = TEAM_NONE
+    sim.tb_hist_t.clear()
+    sim.tb_hist_red.clear()
+    sim.tb_hist_blue.clear()
+    sim.tb_elapsed = 0.0
+    if enabled {
+        sim.paused = true
+        let mid = poke_war.terrain.WORLD_W.to_f32() * 0.5
+        for i in 0..sim.units.len() {
+            let tm = if sim.units[i].x < mid { TEAM_RED } else { TEAM_BLUE }
+            sim.units[i].team = tm
+            sim.units[i].facing_x = if tm == TEAM_RED { 1.0 } else { -1.0 }
+        }
+    } else {
+        for i in 0..sim.units.len() { sim.units[i].team = TEAM_NONE }
+    }
+    sim.rebuild_roster()
+}
+
+priv fn tb_record_sample(mut sim: BattleSim) {
+    if sim.tb_hist_t.len().to_i32() >= MAX_HISTORY { return }
+    sim.tb_hist_t.push(sim.tb_elapsed)
+    sim.tb_hist_red.push(sim.total_red)
+    sim.tb_hist_blue.push(sim.total_blue)
+}
+
+pub fn BattleSim.toggle_pause(mut sim: BattleSim) {
+    sim.paused = !sim.paused
+    if !sim.paused && sim.team_battle && !sim.tb_running {
+        sim.rebuild_roster()
+        if sim.total_red > 0 && sim.total_blue > 0 {
+            sim.tb_running = true
+            sim.tb_elapsed = 0.0
+            sim.tb_sample_timer = 0.0
+            sim.tb_hist_t.clear()
+            sim.tb_hist_red.clear()
+            sim.tb_hist_blue.clear()
+            sim.tb_winner = TEAM_NONE
+            sim.tb_victory_open = false
+            sim.tb_victory_delay = 0.0
+            for s in 0..32u64 {
+                sim.tb_start_red[s] = 0
+                sim.tb_start_blue[s] = 0
+            }
+            for i in 0..sim.units.len() {
+                if sim.units[i].fainting { continue }
+                let sid = sim.units[i].species_id.to_u64()
+                if sim.units[i].team == TEAM_RED { sim.tb_start_red[sid] = sim.tb_start_red[sid] + 1 }
+                if sim.units[i].team == TEAM_BLUE { sim.tb_start_blue[sid] = sim.tb_start_blue[sid] + 1 }
+            }
+            sim.tb_start_total_red = sim.total_red
+            sim.tb_start_total_blue = sim.total_blue
+            tb_record_sample(mut sim)
+        }
+    }
+}
+
+pub fn BattleSim.rebuild_roster(mut sim: BattleSim) {
+    let counts = Vec.filled<i32>(32, 0)
+    let reds = Vec.filled<i32>(32, 0)
+    let blues = Vec.filled<i32>(32, 0)
+    let tot_r = 0i32
+    let tot_b = 0i32
+
+    for i in 0..sim.units.len() {
+        let u = sim.units[i]
+        if u.fainting { continue }
+        let sid = u.species_id.to_u64()
+        counts[sid] = counts[sid] + 1
+        if u.team == TEAM_RED { reds[sid] = reds[sid] + 1; tot_r = tot_r + 1 }
+        if u.team == TEAM_BLUE { blues[sid] = blues[sid] + 1; tot_b = tot_b + 1 }
+    }
+
+    sim.roster.clear()
+    for s in 0i32..32i32 {
+        let su = s.to_u64()
+        if counts[su] > 0 {
+            sim.roster.push(RosterEntry { species_id: s, count: counts[su], red_count: reds[su], blue_count: blues[su] })
+        }
+    }
+    // Simple insertion sort by descending count (at most 32 entries!)
+    let n = sim.roster.len()
+    for i in 1..n {
+        let key = sim.roster[i]
+        let j = i
+        while j > 0 && (sim.roster[j - 1].count < key.count || (sim.roster[j - 1].count == key.count && sim.roster[j - 1].species_id > key.species_id)) {
+            sim.roster[j] = sim.roster[j - 1]
+            j = j - 1
+        }
+        sim.roster[j] = key
+    }
+    sim.total_red = tot_r
+    sim.total_blue = tot_b
+}
+
+// ==================== HECKSWARM SPATIAL HASH & CAUSAL MACRO SECTORS ====================
+
+priv fn build_sectors_and_hash(mut sim: BattleSim) {
+    for c in 0..sim.grid_head.len() { sim.grid_head[c] = -1 }
+    for s in 0..sim.sector_count.len() {
+        sim.sector_count[s] = 0
+        sim.sector_red[s] = 0
+        sim.sector_blue[s] = 0
+        sim.sector_species_mask[s] = 0u32
+        sim.sector_cx[s] = 0.0
+        sim.sector_cy[s] = 0.0
+        sim.sector_mode[s] = SECTOR_FLOW
+    }
+
+    let n = sim.units.len()
+    for i in 0..n {
+        let u = sim.units[i]
+        if u.fainting { sim.grid_next[i] = -1; continue }
+        let cx = clampi((u.x / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+        let cy = clampi((u.y / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+        let cell = (cy * HASH_W + cx).to_u64()
+        sim.grid_next[i] = sim.grid_head[cell]
+        sim.grid_head[cell] = i.to_i32()
+
+        let sx = clampi((u.x / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_W - 1)
+        let sy = clampi((u.y / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_H - 1)
+        let sec = (sy * SECTOR_W + sx).to_u64()
+        sim.sector_count[sec] = sim.sector_count[sec] + 1
+        sim.sector_cx[sec] = sim.sector_cx[sec] + u.x
+        sim.sector_cy[sec] = sim.sector_cy[sec] + u.y
+        if u.team == TEAM_RED { sim.sector_red[sec] = sim.sector_red[sec] + 1 }
+        if u.team == TEAM_BLUE { sim.sector_blue[sec] = sim.sector_blue[sec] + 1 }
+        let bit = 1u32 << (u.species_id & 31).to_u32()
+        sim.sector_species_mask[sec] = sim.sector_species_mask[sec] | bit
+        if u.launched { sim.sector_launched[sec] = 1u8 }
+    }
+
+    for s in 0..sim.sector_count.len() {
+        if sim.sector_count[s] > 0 {
+            let cf = sim.sector_count[s].to_f32()
+            sim.sector_cx[s] = sim.sector_cx[s] / cf
+            sim.sector_cy[s] = sim.sector_cy[s] / cf
+        }
+    }
+
+    for sy in 0i32..SECTOR_H {
+        for sx in 0i32..SECTOR_W {
+            let s = (sy * SECTOR_W + sx).to_u64()
+            if sim.sector_launched[s] != 0u8 {
+                sim.sector_mode[s] = SECTOR_ACTIVE
+                continue
+            }
+            if sim.sector_count[s] == 0 { continue }
+            let comb_mask = 0u32
+            let comb_r = 0i32
+            let comb_b = 0i32
+            for oy in -1i32..=1i32 {
+                let ny = sy + oy
+                if ny < 0 || ny >= SECTOR_H { continue }
+                for ox in -1i32..=1i32 {
+                    let nx = sx + ox
+                    if nx < 0 || nx >= SECTOR_W { continue }
+                    let ns = (ny * SECTOR_W + nx).to_u64()
+                    comb_mask = comb_mask | sim.sector_species_mask[ns]
+                    comb_r = comb_r + sim.sector_red[ns]
+                    comb_b = comb_b + sim.sector_blue[ns]
+                }
+            }
+            let hostile = if sim.team_battle { comb_r > 0 && comb_b > 0 }
+                else { comb_mask != 0u32 && (comb_mask & (comb_mask - 1u32)) != 0u32 }
+            if hostile { sim.sector_mode[s] = SECTOR_ACTIVE }
+        }
+    }
+
+    for i in 0..sim.projs.len() {
+        if !sim.projs[i].active { continue }
+        let sx = clampi((sim.projs[i].x / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_W - 1)
+        let sy = clampi((sim.projs[i].y / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_H - 1)
+        sim.sector_mode[(sy * SECTOR_W + sx).to_u64()] = SECTOR_ACTIVE
+    }
+
+    let act = 0i32
+    for s in 0..sim.sector_mode.len() {
+        if sim.sector_mode[s] == SECTOR_ACTIVE { act = act + 1 }
+        sim.sector_launched[s] = 0u8
+    }
+    sim.active_sectors = act
+}
+
+priv fn find_macro_enemy_goal(sim: BattleSim, u: Unit) -> (bool, f32, f32) {
+    let best_d2: f32 = 1.0e18
+    let found = false
+    let gx: f32 = 0.0
+    let gy: f32 = 0.0
+    let my_bit = 1u32 << (u.species_id & 31).to_u32()
+
+    for s in 0..sim.sector_count.len() {
+        if sim.sector_count[s] == 0 { continue }
+        let has_enemy = if sim.team_battle {
+            if u.team == TEAM_RED { sim.sector_blue[s] > 0 } else { sim.sector_red[s] > 0 }
+        } else {
+            (sim.sector_species_mask[s] & ~my_bit) != 0u32
+        }
+        if !has_enemy { continue }
+        let dx = sim.sector_cx[s] - u.x
+        let dy = sim.sector_cy[s] - u.y
+        let d2 = dx * dx + dy * dy
+        if d2 < best_d2 {
+            best_d2 = d2
+            gx = sim.sector_cx[s]
+            gy = sim.sector_cy[s]
+            found = true
+        }
+    }
+    (found, gx, gy)
+}
+
+priv fn find_local_enemy(sim: BattleSim, cat: poke_war.species.SpeciesCatalog, uidx: i32) -> (i32, f32) {
+    let u = sim.units[uidx.to_u64()]
+    let u_t1 = cat.defs[u.display_species.to_u64()].type1
+    let cx = clampi((u.x / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+    let cy = clampi((u.y / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+
+    let best_idx = -1i32
+    let best_score: f32 = 1.0e9
+    let best_dist: f32 = 1.0e9
+
+    for r in 0i32..=8i32 {
+        let x0 = clampi(cx - r, 0, HASH_W - 1)
+        let x1 = clampi(cx + r, 0, HASH_W - 1)
+        let y0 = clampi(cy - r, 0, HASH_H - 1)
+        let y1 = clampi(cy + r, 0, HASH_H - 1)
+
+        for gy in y0..=y1 {
+            let row = gy * HASH_W
+            for gx in x0..=x1 {
+                if r > 0 && gx > x0 && gx < x1 && gy > y0 && gy < y1 { continue }
+                let cur = sim.grid_head[(row + gx).to_u64()]
+                let cap = 0i32
+                while cur >= 0 && cap < 12 {
+                    if cur != uidx {
+                        let o = sim.units[cur.to_u64()]
+                        if !o.fainting && are_enemies(sim.team_battle, u, o) {
+                            let dx = o.x - u.x
+                            let dy = o.y - u.y
+                            let d = std.f32.sqrt(dx * dx + dy * dy)
+                            let osp = o.display_species.to_u64()
+                            let eff = poke_war.types.multiplier(u_t1, cat.defs[osp].type1, cat.defs[osp].type2)
+                            let score = if eff >= 2.0 { d * 0.84 } else { d }
+                            if score < best_score {
+                                best_score = score
+                                best_dist = d
+                                best_idx = cur
+                            }
+                        }
+                    }
+                    cur = sim.grid_next[cur.to_u64()]
+                    cap = cap + 1
+                }
+            }
+        }
+        if best_idx >= 0 && r >= 2 { break }
+    }
+    (best_idx, best_dist)
+}
+
+// ==================== MAIN SIMULATION TICK ====================
+
+pub fn BattleSim.update(
+    mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, mut audio: poke_war.audio.AudioBank, dt_in: f32
+) needs { poke_war.rl.Raylib } {
+    let dt = if dt_in > 0.05 { 0.05 } else { dt_in }
+    sim.time = sim.time + dt
+    sim.tick_id = sim.tick_id + 1u32
+    if sim.floater_cd > 0.0 { sim.floater_cd = sim.floater_cd - dt }
+    if sim.screen_shake > 0.0 { sim.screen_shake = std.f32.max(0.0, sim.screen_shake - dt * 18.0) }
+    if sim.bowling_combo_timer > 0.0 {
+        sim.bowling_combo_timer = sim.bowling_combo_timer - dt
+        if sim.bowling_combo_timer <= 0.0 { sim.bowling_combo = 0 }
+    }
+
+    sim.cam_zoom = sim.cam_zoom + (sim.target_zoom - sim.cam_zoom) * std.f32.clamp(dt * 12.0, 0.0, 1.0)
+
+    for i in 0..sim.particles.len() {
+        if !sim.particles[i].active { continue }
+        sim.particles[i].life = sim.particles[i].life - dt
+        if sim.particles[i].life <= 0.0 { sim.particles[i].active = false; continue }
+        sim.particles[i].vy = sim.particles[i].vy + sim.particles[i].gravity * dt
+        sim.particles[i].x = sim.particles[i].x + sim.particles[i].vx * dt
+        sim.particles[i].y = sim.particles[i].y + sim.particles[i].vy * dt
+        sim.particles[i].vx = sim.particles[i].vx * (1.0 - dt * 2.2)
+    }
+    for i in 0..sim.floaters.len() {
+        if !sim.floaters[i].active { continue }
+        sim.floaters[i].life = sim.floaters[i].life - dt
+        if sim.floaters[i].life <= 0.0 { sim.floaters[i].active = false; continue }
+        sim.floaters[i].y = sim.floaters[i].y + sim.floaters[i].vy * dt
+        sim.floaters[i].vy = sim.floaters[i].vy * (1.0 - dt * 2.6)
+    }
+
+    if sim.paused { return }
+
+    sim.terrain.update(dt)
+    build_sectors_and_hash(mut sim)
+
+    sim.attacks.clear()
+    sim.bowls.clear()
+    sim.berries.clear()
+
+    let world_wf = poke_war.terrain.WORLD_W.to_f32()
+    let world_hf = poke_war.terrain.WORLD_H.to_f32()
+    let exp14 = std.f32.exp(-dt * 14.0)
+    let exp8 = std.f32.exp(-dt * 8.0)
+    let exp5 = std.f32.exp(-dt * 5.0)
+
+    // 1. Step all units (Causal Macro Sectors + Domino Bowling + Capped Boids!)
+    let n_units = sim.units.len()
+    for i in 0..n_units {
+        let u = sim.units[i]
+        if u.fainting {
+            u.faint_timer = u.faint_timer - dt
+            u.x = u.x + u.kb_vx * dt
+            u.y = u.y + u.kb_vy * dt
+            u.kb_vx = u.kb_vx * (1.0 - dt * 5.0)
+            u.kb_vy = u.kb_vy * (1.0 - dt * 5.0)
+            sim.units[i] = u
+            continue
+        }
+
+        let sp_i = u.display_species.to_u64()
+        let sp_t1 = cat.defs[sp_i].type1
+        let sp_t2 = cat.defs[sp_i].type2
+        let sp_fly = cat.defs[sp_i].is_flying
+        let sp_swim = cat.defs[sp_i].is_swimmer
+        let sp_rad = cat.defs[sp_i].radius
+        let sp_mass = cat.defs[sp_i].mass
+        let sp_spd = cat.defs[sp_i].speed
+        let sp_dex = cat.defs[sp_i].dex_id
+
+        if u.hit_flash > 0.0 { u.hit_flash = std.f32.max(0.0, u.hit_flash - dt * 6.5) }
+        if u.attack_cd > 0.0 { u.attack_cd = u.attack_cd - dt }
+        u.lunge_x = u.lunge_x * exp14
+        u.lunge_y = u.lunge_y * exp14
+
+        if u.status != poke_war.species.STATUS_NONE {
+            u.status_timer = u.status_timer - dt
+            u.status_tick = u.status_tick - dt
+            if u.status_tick <= 0.0 {
+                u.status_tick = 0.55
+                if u.status == poke_war.species.STATUS_BURN || u.status == poke_war.species.STATUS_POISON {
+                    u.hp = u.hp - u.max_hp * 0.045
+                    if u.hp <= 0.0 {
+                        u.hp = 0.0; u.fainting = true; u.faint_timer = 0.36
+                        sim.units[i] = u
+                        continue
+                    }
+                }
+            }
+            if u.status_timer <= 0.0 { u.status = poke_war.species.STATUS_NONE }
+        }
+
+        let surf = sim.terrain.surface_at(u.x, u.y)
+        let speed_mult: f32 = 1.0
+        let kb_friction: f32 = if u.launched { 2.6 } else { 7.2 }
+
+        if !sp_fly {
+            if surf == poke_war.terrain.SURF_WATER {
+                speed_mult = if sp_swim || sp_t1 == poke_war.types.TYPE_WATER || sp_t2 == poke_war.types.TYPE_WATER { 1.32 } else { 0.68 }
+                if sp_t1 == poke_war.types.TYPE_FIRE || sp_t2 == poke_war.types.TYPE_FIRE { u.hp = u.hp - dt * 7.5 }
+            } else if surf == poke_war.terrain.SURF_ICE {
+                kb_friction = 1.4
+                speed_mult = if sp_t1 == poke_war.types.TYPE_ICE || sp_t2 == poke_war.types.TYPE_ICE { 1.24 } else { 1.08 }
+            } else if surf == poke_war.terrain.SURF_LAVA {
+                if sp_t1 == poke_war.types.TYPE_FIRE || sp_t2 == poke_war.types.TYPE_FIRE {
+                    speed_mult = 1.22
+                } else {
+                    speed_mult = 0.78
+                    let lava_dps = if sp_t1 == poke_war.types.TYPE_ICE || sp_t1 == poke_war.types.TYPE_GRASS || sp_t1 == poke_war.types.TYPE_BUG { 28.0 } else { 15.0 }
+                    u.hp = u.hp - dt * lava_dps
+                }
+            } else if surf == poke_war.terrain.SURF_GRASS {
+                let bx = clampi((u.x / poke_war.terrain.BURN_CELL.to_f32()).to_i32(), 0, sim.terrain.grid_w - 1)
+                let by = clampi((u.y / poke_war.terrain.BURN_CELL.to_f32()).to_i32(), 0, sim.terrain.grid_h - 1)
+                if sim.terrain.burn[(by * poke_war.terrain.MAX_BURN_W + bx).to_u64()] > 0.0 {
+                    if sp_t1 != poke_war.types.TYPE_FIRE && sp_t2 != poke_war.types.TYPE_FIRE { u.hp = u.hp - dt * 11.0 }
+                } else if sp_t1 == poke_war.types.TYPE_GRASS || sp_t2 == poke_war.types.TYPE_GRASS {
+                    u.hp = std.f32.min(u.max_hp, u.hp + dt * 5.0)
+                }
+            }
+            if u.hp <= 0.0 {
+                u.hp = 0.0; u.fainting = true; u.faint_timer = 0.36
+                sim.units[i] = u
+                continue
+            }
+        }
+
+        let kb_decay = std.f32.exp(-dt * kb_friction)
+
+        if u.status == poke_war.species.STATUS_FREEZE {
+            u.vx = u.vx * exp8
+            u.vy = u.vy * exp8
+            u.x = std.f32.clamp(u.x + u.kb_vx * dt, 24.0, world_wf - 24.0)
+            u.y = std.f32.clamp(u.y + u.kb_vy * dt, 24.0, world_hf - 24.0)
+            u.kb_vx = u.kb_vx * kb_decay
+            u.kb_vy = u.kb_vy * kb_decay
+            sim.units[i] = u
+            continue
+        }
+        if u.status == poke_war.species.STATUS_PARALYZE { speed_mult = speed_mult * 0.62 }
+
+        // HECKSWARM STATE_LAUNCHED (Domino Bowling missile!)
+        if u.launched {
+            u.launch_timer = u.launch_timer - dt
+            u.spin_angle = u.spin_angle + dt * 780.0 * u.facing_x
+            let spd2 = u.kb_vx * u.kb_vx + u.kb_vy * u.kb_vy
+            if spd2 > 165.0 * 165.0 && sim.bowls.len() < 1024 {
+                let cx = clampi((u.x / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+                let cy = clampi((u.y / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+                let cur = sim.grid_head[(cy * HASH_W + cx).to_u64()]
+                let checks = 0i32
+                while cur >= 0 && checks < 6 {
+                    if cur != i.to_i32() {
+                        let o = sim.units[cur.to_u64()]
+                        if !o.fainting && !o.launched && o.bowl_hit_tick != sim.tick_id {
+                            let dx = o.x - u.x
+                            let dy = o.y - u.y
+                            let hit_r = (sp_rad + cat.defs[o.display_species.to_u64()].radius) * 0.92
+                            if dx * dx + dy * dy < hit_r * hit_r {
+                                let spd = std.f32.sqrt(spd2)
+                                sim.bowls.push(BowlOrder {
+                                    launcher_idx: i.to_i32(),
+                                    target_idx: cur,
+                                    orig_attacker: u.launch_attacker,
+                                    vx: u.kb_vx * 0.84,
+                                    vy: u.kb_vy * 0.84,
+                                    dmg: std.f32.clamp(spd * 0.125 * sp_mass, 22.0, 64.0),
+                                })
+                                u.kb_vx = u.kb_vx * 0.56
+                                u.kb_vy = u.kb_vy * 0.56
+                                break
+                            }
+                        }
+                    }
+                    cur = sim.grid_next[cur.to_u64()]
+                    checks = checks + 1
+                }
+            }
+            u.x = std.f32.clamp(u.x + u.kb_vx * dt, 24.0, world_wf - 24.0)
+            u.y = std.f32.clamp(u.y + u.kb_vy * dt, 24.0, world_hf - 24.0)
+            u.kb_vx = u.kb_vx * kb_decay
+            u.kb_vy = u.kb_vy * kb_decay
+            if u.launch_timer <= 0.0 || (u.kb_vx * u.kb_vx + u.kb_vy * u.kb_vy) < 110.0 * 110.0 {
+                u.launched = false
+                u.spin_angle = 0.0
+            }
+            sim.units[i] = u
+            continue
+        }
+
+        // LEVEL 1: CAUSAL MACRO SECTOR FLOW
+        let sx = clampi((u.x / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_W - 1)
+        let sy = clampi((u.y / SECTOR_SIZE.to_f32()).to_i32(), 0, SECTOR_H - 1)
+        let sec_mode = sim.sector_mode[(sy * SECTOR_W + sx).to_u64()]
+        let move_speed = sp_spd * speed_mult * (1.0 + (u.level - 1).to_f32() * 0.025)
+
+        if sec_mode == SECTOR_FLOW {
+            let goal = find_macro_enemy_goal(sim, u)
+            if goal.0 {
+                let dx = goal.1 - u.x
+                let dy = goal.2 - u.y
+                let d = std.f32.max(1.0, std.f32.sqrt(dx * dx + dy * dy))
+                let dir_x = dx / d
+                let dir_y = dy / d
+                let swirl = 0.16 * u.flank_dir.to_f32()
+                let want_vx = (dir_x - dir_y * swirl) * move_speed
+                let want_vy = (dir_y + dir_x * swirl) * move_speed
+                let k = std.f32.clamp(dt * 6.0, 0.0, 1.0)
+                u.vx = u.vx + (want_vx - u.vx) * k
+                u.vy = u.vy + (want_vy - u.vy) * k
+            } else {
+                u.vx = u.vx * exp5
+                u.vy = u.vy * exp5
+            }
+            u.x = std.f32.clamp(u.x + u.vx * dt, 24.0, world_wf - 24.0)
+            u.y = std.f32.clamp(u.y + u.vy * dt, 24.0, world_hf - 24.0)
+            if std.f32.abs(u.vx) > 10.0 { u.facing_x = if u.vx > 0.0 { 1.0 } else { -1.0 } }
+            let spd = std.f32.hypot(u.vx, u.vy)
+            if spd > 8.0 { u.hop_phase = u.hop_phase + dt * (7.5 + spd * 0.06) }
+            sim.units[i] = u
+            continue
+        }
+
+        // LEVEL 2: ACTIVE COMBAT + CAPPED BOIDS
+        let berry_prop = -1i32
+        if u.hp < u.max_hp * 0.72 && sim.terrain.prop_count > 0 {
+            let best_bd: f32 = 210.0
+            for p in 0..sim.terrain.props.len() {
+                let pr = sim.terrain.props[p]
+                if !pr.active || pr.ptype != poke_war.terrain.PROP_BERRY || !pr.berries_ready { continue }
+                let d = std.f32.hypot(pr.x - u.x, pr.y - u.y)
+                if d < best_bd { best_bd = d; berry_prop = p.to_i32() }
+            }
+            if berry_prop >= 0 && best_bd < sp_rad + 20.0 {
+                if sim.berries.len() < 256 { sim.berries.push(BerryOrder { uidx: i.to_i32(), prop_idx: berry_prop }) }
+                berry_prop = -1
+            }
+        }
+
+        let found_t = find_local_enemy(sim, cat, i.to_i32())
+        let target_idx = found_t.0
+        let best_dist = found_t.1
+        let want_vx: f32 = 0.0
+        let want_vy: f32 = 0.0
+
+        if berry_prop >= 0 {
+            let pr = sim.terrain.props[berry_prop.to_u64()]
+            let dx = pr.x - u.x
+            let dy = pr.y - u.y
+            let d = std.f32.max(1.0, std.f32.sqrt(dx * dx + dy * dy))
+            want_vx = (dx / d) * move_speed * 1.05
+            want_vy = (dy / d) * move_speed * 1.05
+        } else if target_idx >= 0 {
+            let t = sim.units[target_idx.to_u64()]
+            let dx = t.x - u.x
+            let dy = t.y - u.y
+            let d = std.f32.max(1.0, std.f32.sqrt(dx * dx + dy * dy))
+            let nx = dx / d
+            let ny = dy / d
+
+            let max_range = cat.defs[sp_i].moves[0].range
+            if u.xp >= 25.0 && cat.defs[sp_i].moves[1].range > max_range { max_range = cat.defs[sp_i].moves[1].range }
+            if u.xp >= 75.0 && cat.defs[sp_i].moves[2].range > max_range { max_range = cat.defs[sp_i].moves[2].range }
+            let t_rad = cat.defs[t.display_species.to_u64()].radius
+            let desired_dist = if max_range > 120.0 { max_range * 0.72 } else { sp_rad + t_rad + 4.0 }
+
+            if d > desired_dist {
+                want_vx = nx * move_speed
+                want_vy = ny * move_speed
+            } else if max_range > 140.0 && d < max_range * 0.36 {
+                want_vx = -nx * move_speed * 0.55
+                want_vy = -ny * move_speed * 0.55
+            } else {
+                let strafe = u.flank_dir.to_f32() * 0.35
+                want_vx = -ny * move_speed * strafe
+                want_vy = nx * move_speed * strafe
+            }
+
+            u.xp = u.xp + dt * 0.55
+            if u.attack_cd <= 0.0 && sim.attacks.len() < 2048 {
+                if best_dist <= max_range + t_rad + 45.0 {
+                    sim.attacks.push(AttackOrder { uidx: i.to_i32(), tidx: target_idx, dist: best_dist })
+                }
+            }
+        } else {
+            let goal = find_macro_enemy_goal(sim, u)
+            if goal.0 {
+                let dx = goal.1 - u.x
+                let dy = goal.2 - u.y
+                let d = std.f32.max(1.0, std.f32.sqrt(dx * dx + dy * dy))
+                want_vx = (dx / d) * move_speed
+                want_vy = (dy / d) * move_speed
+            } else if sp_dex == 143 && u.hp < u.max_hp {
+                u.nap_timer = u.nap_timer + dt
+                if u.nap_timer > 1.5 { u.hp = std.f32.min(u.max_hp, u.hp + dt * 14.0) }
+            }
+        }
+
+        // Capped local boids separation (n_cnt < 5 -> O(1)!)
+        let sep_x: f32 = 0.0
+        let sep_y: f32 = 0.0
+        let cx = clampi((u.x / HASH_CELL.to_f32()).to_i32(), 0, HASH_W - 1)
+        let cy = clampi((u.y / HASH_CELL.to_f32()).to_i32(), 0, HASH_H - 1)
+        let n_cnt = 0i32
+        for oy in -1i32..=1i32 {
+            let ny_c = cy + oy
+            if ny_c < 0 || ny_c >= HASH_H || n_cnt >= 5 { continue }
+            for ox in -1i32..=1i32 {
+                let nx_c = cx + ox
+                if nx_c < 0 || nx_c >= HASH_W || n_cnt >= 5 { continue }
+                let cur = sim.grid_head[(ny_c * HASH_W + nx_c).to_u64()]
+                while cur >= 0 && n_cnt < 5 {
+                    if cur != i.to_i32() {
+                        let o = sim.units[cur.to_u64()]
+                        if !o.fainting {
+                            let dx = u.x - o.x
+                            let dy = u.y - o.y
+                            let min_d = (sp_rad + cat.defs[o.display_species.to_u64()].radius) * 0.86
+                            let d2 = dx * dx + dy * dy
+                            if d2 > 0.01 && d2 < min_d * min_d {
+                                let d = std.f32.sqrt(d2)
+                                let push = (min_d - d) / min_d
+                                sep_x = sep_x + (dx / d) * push * 142.0
+                                sep_y = sep_y + (dy / d) * push * 142.0
+                                n_cnt = n_cnt + 1
+                            }
+                        }
+                    }
+                    cur = sim.grid_next[cur.to_u64()]
+                }
+            }
+        }
+
+        let accel = if surf == poke_war.terrain.SURF_ICE && !sp_fly { 2.4 } else { 9.5 }
+        let ak = std.f32.clamp(dt * accel, 0.0, 1.0)
+        u.vx = u.vx + (want_vx + sep_x - u.vx) * ak
+        u.vy = u.vy + (want_vy + sep_y - u.vy) * ak
+        u.x = std.f32.clamp(u.x + (u.vx + u.kb_vx) * dt, 24.0, world_wf - 24.0)
+        u.y = std.f32.clamp(u.y + (u.vy + u.kb_vy) * dt, 24.0, world_hf - 24.0)
+        u.kb_vx = u.kb_vx * kb_decay
+        u.kb_vy = u.kb_vy * kb_decay
+
+        if std.f32.abs(u.vx) > 12.0 { u.facing_x = if u.vx > 0.0 { 1.0 } else { -1.0 } }
+        let spd = std.f32.hypot(u.vx, u.vy)
+        if spd > 8.0 { u.hop_phase = u.hop_phase + dt * (7.5 + spd * 0.06) }
+        sim.units[i] = u
+    }
+
+    // 2. Commit Domino Bowling Chain Hits, Berry Heals & FireRed Attacks!
+    let n_bowls = sim.bowls.len()
+    for b in 0..n_bowls {
+        let bo = sim.bowls[b]
+        if bo.target_idx < 0 || bo.target_idx.to_u64() >= sim.units.len() { continue }
+        let vi = bo.target_idx.to_u64()
+        if sim.units[vi].fainting || sim.units[vi].bowl_hit_tick == sim.tick_id { continue }
+        sim.units[vi].bowl_hit_tick = sim.tick_id
+        sim.units[vi].hp = sim.units[vi].hp - bo.dmg
+        sim.units[vi].hit_flash = 0.85
+        launch_unit_bowling(mut sim, vi, bo.orig_attacker, bo.vx, bo.vy)
+        let vx = sim.units[vi].x
+        let vy = sim.units[vi].y
+        spawn_burst(mut sim, vx, vy - 12.0, poke_war.rl.rgba(255, 198, 72, 240), 4, 115.0, 3.6)
+        sim.bowling_combo = sim.bowling_combo + 1
+        sim.bowling_combo_timer = 1.6
+        if sim.bowling_combo == 4 || (sim.bowling_combo >= 8 && (sim.bowling_combo % 6) == 0) {
+            let c = sim.bowling_combo
+            spawn_floater(mut sim, vx, vy - 36.0, "DOMINO x$c!", poke_war.rl.rgb(248, 122, 24), 1.08, true)
+        }
+        if sim.units[vi].hp <= 0.0 {
+            sim.units[vi].hp = 0.0
+            sim.units[vi].fainting = true
+            sim.units[vi].faint_timer = 0.34
+            sim.total_ko = sim.total_ko + 1
+            sim.bowling_kills = sim.bowling_kills + 1
+            if bo.orig_attacker >= 0 && bo.orig_attacker.to_u64() < sim.units.len() {
+                grant_xp(mut sim, cat, mut audio, bo.orig_attacker, 18.0)
+            }
+        }
+    }
+
+    let n_berries = sim.berries.len()
+    for b in 0..n_berries {
+        let be = sim.berries[b]
+        let pi = be.prop_idx.to_u64()
+        if !sim.terrain.props[pi].active || !sim.terrain.props[pi].berries_ready || be.uidx.to_u64() >= sim.units.len() { continue }
+        let ui = be.uidx.to_u64()
+        if sim.units[ui].fainting { continue }
+        sim.terrain.props[pi].berries_ready = false
+        sim.terrain.props[pi].regrow_timer = 11.0
+        sim.units[ui].hp = std.f32.min(sim.units[ui].max_hp, sim.units[ui].hp + sim.units[ui].max_hp * 0.35)
+        grant_xp(mut sim, cat, mut audio, be.uidx, 12.0)
+        let ux = sim.units[ui].x
+        let uy = sim.units[ui].y
+        spawn_burst(mut sim, ux, uy - 16.0, poke_war.rl.rgb(98, 224, 118), 6, 72.0, 3.5)
+        spawn_floater(mut sim, ux, uy - 34.0, "+BERRY", poke_war.rl.rgb(54, 178, 86), 0.9, false)
+        audio.play(poke_war.audio.SFX_BERRY, 0.10)
+    }
+
+    let n_attacks = sim.attacks.len()
+    for a in 0..n_attacks {
+        let ao = sim.attacks[a]
+        if ao.uidx.to_u64() >= sim.units.len() || ao.tidx.to_u64() >= sim.units.len() { continue }
+        let u = sim.units[ao.uidx.to_u64()]
+        let trg = sim.units[ao.tidx.to_u64()]
+        if u.fainting || trg.fainting || u.attack_cd > 0.0 { continue }
+        let mv_idx = choose_move_by_xp(mut sim.rng, cat, u, trg, ao.dist)
+        let eff_range = cat.defs[u.display_species.to_u64()].moves[mv_idx.to_u64()].range + cat.defs[trg.display_species.to_u64()].radius
+        if ao.dist <= eff_range {
+            execute_move(mut sim, cat, mut audio, ao.uidx, ao.tidx, mv_idx)
+        }
+    }
+
+    // 3. Prop Collisions (Trees, Boulders, Voltorb Mines)
+    let near_p = Vec.with_capacity<i32>(64)
+    for p in 0..sim.terrain.props.len() {
+        let pr = sim.terrain.props[p]
+        if !pr.active { continue }
+        if pr.ptype != poke_war.terrain.PROP_WALL && pr.ptype != poke_war.terrain.PROP_TREE && pr.ptype != poke_war.terrain.PROP_TRAP { continue }
+        query_hash_circle(sim, pr.x, pr.y, pr.radius + 28.0, mut near_p, 64)
+        for k in 0..near_p.len() {
+            let ui = near_p[k].to_u64()
+            let sp_i = sim.units[ui].display_species.to_u64()
+            if cat.defs[sp_i].is_flying { continue }
+            let dx = sim.units[ui].x - pr.x
+            let dy = sim.units[ui].y - pr.y
+            let d = std.f32.sqrt(dx * dx + dy * dy)
+            let sp_rad = cat.defs[sp_i].radius
+            if pr.ptype == poke_war.terrain.PROP_TRAP && pr.armed && pr.arm_timer <= 0.0 {
+                if d < sp_rad + pr.radius {
+                    sim.terrain.props[p].armed = false
+                    sim.terrain.props[p].active = false
+                    sim.terrain.prop_count = sim.terrain.prop_count - 1
+                    detonate_explosion(mut sim, cat, mut audio, -1, pr.x, pr.y - 8.0, 104.0, 76.0, 440.0, poke_war.types.TYPE_ELECTRIC)
+                    break
+                }
+            } else if pr.ptype == poke_war.terrain.PROP_WALL || pr.ptype == poke_war.terrain.PROP_TREE {
+                let min_d = sp_rad + pr.radius * 0.85
+                if d > 0.01 && d < min_d {
+                    let overlap = min_d - d
+                    sim.units[ui].x = sim.units[ui].x + (dx / d) * overlap
+                    sim.units[ui].y = sim.units[ui].y + (dy / d) * overlap
+                    let vx = sim.units[ui].vx
+                    let vy = sim.units[ui].vy
+                    if cat.defs[sp_i].is_heavy && (vx * vx + vy * vy) > 700.0 {
+                        sim.terrain.props[p].hp = sim.terrain.props[p].hp - dt * 48.0
+                        sim.terrain.props[p].shake = 0.5
+                        if sim.terrain.props[p].hp <= 0.0 {
+                            sim.terrain.props[p].active = false
+                            sim.terrain.prop_count = sim.terrain.prop_count - 1
+                            let bc = if pr.ptype == poke_war.terrain.PROP_TREE { poke_war.rl.rgb(78, 168, 72) } else { poke_war.rl.rgb(144, 140, 148) }
+                            spawn_burst(mut sim, pr.x, pr.y - 16.0, bc, 10, 130.0, 4.5)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Water wake ripples & launched smoke trails
+    for i in 0..sim.units.len() {
+        let u = sim.units[i]
+        if u.fainting { continue }
+        if u.launched && (sim.tick_id & 1u32) != 0u32 {
+            spawn_particle(mut sim, u.x, u.y - 10.0, -u.kb_vx * 0.1, -u.kb_vy * 0.1 - 12.0,
+                           4.0, 0.24, poke_war.rl.rgba(236, 224, 206, 200), -12.0, false)
+        }
+        let sp_i = u.display_species.to_u64()
+        if sim.units.len() < 1500 && !cat.defs[sp_i].is_flying && sim.terrain.surface_at(u.x, u.y) == poke_war.terrain.SURF_WATER {
+            sim.units[i].ripple_timer = sim.units[i].ripple_timer - dt
+            if sim.units[i].ripple_timer <= 0.0 {
+                sim.units[i].ripple_timer = 0.38
+                spawn_particle(mut sim, u.x, u.y, 0.0, 0.0, cat.defs[sp_i].radius * 0.85, 0.40,
+                               poke_war.rl.rgba(205, 242, 255, 160), 0.0, true)
+            }
+        }
+    }
+
+    // 5. Update Projectiles (spatial-hash collision)
+    let near_pr = Vec.with_capacity<i32>(32)
+    let spl = Vec.with_capacity<i32>(64)
+    for i in 0..sim.projs.len() {
+        if !sim.projs[i].active { continue }
+        sim.projs[i].life = sim.projs[i].life - dt
+        if sim.projs[i].life <= 0.0 { sim.projs[i].active = false; continue }
+
+        sim.projs[i].x = sim.projs[i].x + sim.projs[i].vx * dt
+        sim.projs[i].y = sim.projs[i].y + sim.projs[i].vy * dt
+        sim.projs[i].spin = sim.projs[i].spin + dt * 11.0
+        let pr = sim.projs[i]
+
+        if sim.units.len() < 2500 && sim.rng.unit_f32() < 0.38 {
+            let jx = sim.rng.range_f32(-3.0, 3.0)
+            let jy = sim.rng.range_f32(-3.0, 3.0)
+            spawn_particle(mut sim, pr.x + jx, pr.y + jy, -pr.vx * 0.12, -pr.vy * 0.12 - 10.0,
+                           pr.radius * 0.36, 0.20, poke_war.types.type_color(pr.mtype), 0.0, false)
+        }
+
+        if pr.mtype == poke_war.types.TYPE_FIRE { sim.terrain.ignite_area(pr.x, pr.y + 10.0, pr.radius + 6.0) }
+        if pr.mtype == poke_war.types.TYPE_ICE { sim.terrain.freeze_area(pr.x, pr.y + 10.0, pr.radius + 4.0) }
+        if pr.mtype == poke_war.types.TYPE_WATER { sim.terrain.cool_lava_area(pr.x, pr.y + 10.0, pr.radius + 6.0) }
+
+        if pr.x < -30.0 || pr.x > world_wf + 30.0 || pr.y < -30.0 || pr.y > world_hf + 30.0 {
+            sim.projs[i].active = false
+            continue
+        }
+
+        let stopped = false
+        for p in 0..sim.terrain.props.len() {
+            let prop = sim.terrain.props[p]
+            if !prop.active || (prop.ptype != poke_war.terrain.PROP_TRAP && prop.ptype != poke_war.terrain.PROP_WALL) { continue }
+            let d = std.f32.hypot(pr.x - prop.x, (pr.y + 8.0) - prop.y)
+            if prop.ptype == poke_war.terrain.PROP_TRAP && prop.armed && d < pr.radius + prop.radius + 4.0 {
+                sim.terrain.props[p].armed = false
+                sim.terrain.props[p].active = false
+                sim.terrain.prop_count = sim.terrain.prop_count - 1
+                detonate_explosion(mut sim, cat, mut audio, pr.owner_idx, prop.x, prop.y - 8.0, 102.0, 74.0, 420.0, poke_war.types.TYPE_ELECTRIC)
+                stopped = true
+                break
+            } else if prop.ptype == poke_war.terrain.PROP_WALL && d < pr.radius + prop.radius * 0.85 {
+                sim.terrain.props[p].hp = sim.terrain.props[p].hp - pr.power * 0.65
+                sim.terrain.props[p].hit_flash = 0.8
+                sim.terrain.props[p].shake = 0.7
+                spawn_burst(mut sim, pr.x, pr.y, poke_war.types.type_color(pr.mtype), 4, 75.0, 3.0)
+                if sim.terrain.props[p].hp <= 0.0 {
+                    sim.terrain.props[p].active = false
+                    sim.terrain.prop_count = sim.terrain.prop_count - 1
+                }
+                if !pr.piercing { stopped = true; break }
+            }
+        }
+        if stopped { sim.projs[i].active = false; continue }
+
+        let spd = std.f32.max(1.0, std.f32.hypot(pr.vx, pr.vy))
+        let pnx = pr.vx / spd
+        let pny = pr.vy / spd
+        query_hash_circle(sim, pr.x, pr.y + 12.0, pr.radius + 26.0, mut near_pr, 32)
+        for k in 0..near_pr.len() {
+            let j = near_pr[k]
+            if j == pr.owner_idx { continue }
+            let ju = j.to_u64()
+            let is_enemy = if sim.team_battle { sim.units[ju].team != pr.owner_team } else { sim.units[ju].species_id != pr.owner_species }
+            if !is_enemy { continue }
+            let ux = sim.units[ju].x
+            let uy = sim.units[ju].y
+            let urad = cat.defs[sim.units[ju].display_species.to_u64()].radius
+            if std.f32.hypot(pr.x - ux, pr.y - (uy - 14.0)) <= pr.radius + urad * 0.88 {
+                apply_damage(mut sim, cat, mut audio, pr.owner_idx, j, pr.mtype, pr.power, pr.knockback, pnx, pny, pr.status, pr.status_chance)
+                if pr.mtype == poke_war.types.TYPE_ELECTRIC {
+                    conduct_water_lightning(mut sim, cat, mut audio, pr.owner_idx, ux, uy, pr.power)
+                }
+                if pr.is_fire_blast || pr.radius >= 20.0 {
+                    spawn_ring(mut sim, pr.x, pr.y, pr.radius * 2.2, pr.mtype, 0.30, true)
+                    query_hash_circle(sim, pr.x, pr.y + 12.0, pr.radius * 2.2, mut spl, 64)
+                    for s in 0..spl.len() {
+                        let m = spl[s]
+                        if m == j || m == pr.owner_idx { continue }
+                        let mu = m.to_u64()
+                        let en2 = if sim.team_battle { sim.units[mu].team != pr.owner_team } else { sim.units[mu].species_id != pr.owner_species }
+                        if !en2 { continue }
+                        apply_damage(mut sim, cat, mut audio, pr.owner_idx, m, pr.mtype, pr.power * 0.55,
+                                     pr.knockback * 0.72, pnx, pny, pr.status, pr.status_chance * 0.5)
+                    }
+                }
+                sim.projs[i].active = false
+                break
+            }
+        }
+    }
+
+    // 6. Swap-Remove Fainted Units (O(N) compaction)
+    let wi: u64 = 0
+    while wi < sim.units.len() {
+        if sim.units[wi].fainting && sim.units[wi].faint_timer <= 0.0 {
+            let last = sim.units.len() - 1
+            if wi < last { sim.units[wi] = sim.units[last] }
+            let _ = try { sim.units.pop()? } catch { _ => sim.units[0] }
+        } else {
+            wi = wi + 1
+        }
+    }
+
+    // 7. Update Beams & Rings
+    for i in 0..sim.beams.len() {
+        if !sim.beams[i].active { continue }
+        sim.beams[i].life = sim.beams[i].life - dt
+        if sim.beams[i].life <= 0.0 { sim.beams[i].active = false }
+    }
+    for i in 0..sim.rings.len() {
+        if !sim.rings[i].active { continue }
+        sim.rings[i].life = sim.rings[i].life - dt
+        if sim.rings[i].life <= 0.0 { sim.rings[i].active = false; continue }
+        let t = 1.0 - (sim.rings[i].life / sim.rings[i].max_life)
+        sim.rings[i].radius = 8.0 + (sim.rings[i].max_radius - 8.0) * (1.0 - (1.0 - t) * (1.0 - t))
+    }
+
+    sim.rebuild_roster()
+
+    // 8. Team Battle History & Victory Detection
+    if sim.team_battle && sim.tb_running {
+        if sim.tb_winner == TEAM_NONE {
+            sim.tb_elapsed = sim.tb_elapsed + dt
+            sim.tb_sample_timer = sim.tb_sample_timer + dt
+            if sim.tb_sample_timer >= 0.25 {
+                sim.tb_sample_timer = sim.tb_sample_timer - 0.25
+                tb_record_sample(mut sim)
+            }
+            if (sim.total_red == 0 && sim.total_blue > 0) || (sim.total_blue == 0 && sim.total_red > 0) {
+                tb_record_sample(mut sim)
+                sim.tb_winner = if sim.total_red > 0 { TEAM_RED } else { TEAM_BLUE }
+                sim.tb_victory_delay = 0.55
+                let best_xp: f32 = -1.0
+                sim.tb_mvp_species = -1
+                sim.tb_mvp_level = 1
+                for i in 0..sim.units.len() {
+                    let u = sim.units[i]
+                    if u.fainting { continue }
+                    if u.team == sim.tb_winner && u.xp > best_xp {
+                        best_xp = u.xp
+                        sim.tb_mvp_species = u.species_id
+                        sim.tb_mvp_level = u.level
+                    }
+                }
+                audio.play(poke_war.audio.SFX_LEVEL_UP, 0.0)
+            }
+        } else if !sim.tb_victory_open {
+            sim.tb_victory_delay = sim.tb_victory_delay - dt
+            if sim.tb_victory_delay <= 0.0 {
+                sim.tb_victory_open = true
+                sim.tb_running = false
+                sim.paused = true
+            }
+        }
+    }
+}
+
+// ==================== O(N) COUNTING-BUCKET Y-SORT + RENDERING ====================
+
+priv fn draw_pixel_star(cx: i32, cy: i32) needs { poke_war.rl.Raylib } {
+    let out = poke_war.rl.rgb(120, 68, 10)
+    let gold = poke_war.rl.rgb(255, 214, 38)
+    let hi = poke_war.rl.rgb(255, 248, 178)
+    poke_war.rl.Raylib.draw_rectangle(cx - 2, cy - 6, 4, 12, move out)
+    poke_war.rl.Raylib.draw_rectangle(cx - 6, cy - 2, 12, 4, move out)
+    poke_war.rl.Raylib.draw_rectangle(cx - 4, cy - 4, 8, 8, move out)
+    poke_war.rl.Raylib.draw_rectangle(cx - 1, cy - 5, 2, 10, move gold)
+    poke_war.rl.Raylib.draw_rectangle(cx - 5, cy - 1, 10, 2, move gold)
+    poke_war.rl.Raylib.draw_rectangle(cx - 3, cy - 3, 6, 6, move gold)
+    poke_war.rl.Raylib.draw_rectangle(cx - 4, cy + 2, 2, 2, move gold)
+    poke_war.rl.Raylib.draw_rectangle(cx + 2, cy + 2, 2, 2, move gold)
+    poke_war.rl.Raylib.draw_rectangle(cx - 1, cy - 3, 2, 2, move hi)
+}
+
+priv fn draw_unit(sim: BattleSim, cat: poke_war.species.SpeciesCatalog, u: Unit, dense_lod: bool) needs { poke_war.rl.Raylib } {
+    let sp_i = u.display_species.to_u64()
+    let sp_fly = cat.defs[sp_i].is_flying
+    let sp_rad = cat.defs[sp_i].radius
+    let sp_scale = cat.defs[sp_i].scale
+    let sp_fl = cat.defs[sp_i].faces_left
+    let spr = cat.sprites[sp_i]
+
+    let alpha = if u.fainting { std.f32.clamp(u.faint_timer / 0.36, 0.0, 1.0) } else { 1.0 }
+    let spd = std.f32.hypot(u.vx, u.vy)
+
+    let hover = if sp_fly { 10.0 + std.f32.sin(sim.time * 5.2 + u.hop_phase) * 3.5 } else { 0.0 }
+    let hop = if u.launched { 9.0 }
+        else if u.status == poke_war.species.STATUS_FREEZE { 0.0 }
+        else if !sp_fly && spd > 8.0 { std.f32.abs(std.f32.sin(u.hop_phase)) * 5.2 }
+        else { 0.0 }
+
+    let sx_scale: f32 = 1.0
+    let sy_scale: f32 = 1.0
+    if !sp_fly && spd > 8.0 && u.status != poke_war.species.STATUS_FREEZE && !u.launched {
+        let s = std.f32.sin(u.hop_phase * 2.0) * 0.055
+        sx_scale = 1.0 - s
+        sy_scale = 1.0 + s
+    }
+
+    let px = u.x + u.lunge_x
+    let py = u.y + u.lunge_y
+    let sh_shrink = 1.0 - std.f32.clamp((hover + hop) * 0.015, 0.0, 0.30)
+    let sh_rx = sp_rad * 0.96 * sh_shrink
+    let sh_ry = sp_rad * 0.38 * sh_shrink
+
+    if !dense_lod {
+        let under = sim.terrain.surface_at(u.x, u.y)
+        if !sp_fly && under == poke_war.terrain.SURF_WATER {
+            let rip = 1.0 + 0.14 * std.f32.sin(sim.time * 4.5 + u.hop_phase)
+            poke_war.rl.Raylib.draw_ellipse_lines(u.x.to_i32(), (u.y + 1.0).to_i32(), sh_rx * 1.15 * rip, sh_ry * 1.15 * rip,
+                                                  poke_war.rl.rgba(216, 246, 255, (215.0 * alpha).to_u8()))
+            poke_war.terrain.draw_pixel_shadow(u.x, u.y + 1.0, sh_rx * 0.85, sh_ry * 0.85,
+                                               poke_war.rl.rgba(24, 72, 134, (70.0 * alpha).to_u8()))
+        } else if under != poke_war.terrain.SURF_LAVA || sp_fly {
+            let sh_col = if under == poke_war.terrain.SURF_GRASS {
+                poke_war.rl.rgba(36, 86, 40, (78.0 * alpha * sh_shrink).to_u8())
+            } else {
+                poke_war.rl.rgba(26, 30, 40, (46.0 * alpha * sh_shrink).to_u8())
+            }
+            poke_war.terrain.draw_pixel_shadow(u.x, u.y + 1.0, sh_rx, sh_ry, sh_col)
+        }
+    } else {
+        poke_war.rl.Raylib.draw_rectangle((u.x - sh_rx * 0.8).to_i32(), u.y.to_i32() - 2, (sh_rx * 1.6).to_i32(), 4, move poke_war.rl.rgba(26, 30, 40, 42))
+    }
+
+    if sim.team_battle && !u.fainting {
+        let fill_c = if u.team == TEAM_RED { poke_war.rl.rgba(236, 56, 50, 235) } else { poke_war.rl.rgba(38, 108, 238, 235) }
+        let rx = sh_rx + 5.0
+        let ry = sh_ry + 2.5
+        if !dense_lod {
+            poke_war.rl.Raylib.draw_ellipse_lines(u.x.to_i32(), (u.y + 1.0).to_i32(), rx + 1.5, ry + 1.5, move poke_war.rl.rgba(255, 255, 255, 230))
+        }
+        poke_war.rl.Raylib.draw_ellipse_lines(u.x.to_i32(), (u.y + 1.0).to_i32(), rx, ry, move fill_c)
+    }
+
+    if spr.loaded {
+        let base_scale = 1.18 * sp_scale
+        if u.hit_flash > 0.25 {
+            sx_scale = sx_scale * (1.0 + 0.12 * u.hit_flash)
+            sy_scale = sy_scale * (1.0 - 0.10 * u.hit_flash)
+        }
+        let draw_w = spr.trim_w.to_f32() * base_scale * sx_scale
+        let draw_h = spr.trim_h.to_f32() * base_scale * sy_scale
+        let flip = if sp_fl { u.facing_x > 0.0 } else { u.facing_x < 0.0 }
+        let src_w = if flip { -spr.trim_w.to_f32() } else { spr.trim_w.to_f32() }
+        let src = poke_war.rl.rect(spr.trim_x.to_f32(), spr.trim_y.to_f32(), src_w, spr.trim_h.to_f32())
+        let dst_y = if u.launched { py - hover - hop - draw_h * 0.45 } else { py - hover - hop }
+        let dst = poke_war.rl.rect(px, dst_y, draw_w, draw_h)
+        let origin = if u.launched { poke_war.rl.vec2(draw_w * 0.5, draw_h * 0.5) } else { poke_war.rl.vec2(draw_w * 0.5, draw_h - 1.0) }
+
+        let rot = if u.launched { u.spin_angle }
+            else if u.fainting { (1.0 - alpha) * 75.0 * u.facing_x }
+            else if !sp_fly && spd > 12.0 { std.f32.sin(u.hop_phase) * 4.8 }
+            else { 0.0 }
+
+        let tint = if u.hit_flash > 0.25 { poke_war.rl.rgb(255, 168, 152) }
+            else if u.status == poke_war.species.STATUS_FREEZE { poke_war.rl.rgb(180, 234, 255) }
+            else if u.status == poke_war.species.STATUS_BURN { poke_war.rl.rgb(255, 206, 178) }
+            else if u.status == poke_war.species.STATUS_POISON { poke_war.rl.rgb(222, 186, 248) }
+            else if u.is_ditto_copy { poke_war.rl.rgb(255, 204, 240) }
+            else { poke_war.rl.rgb(255, 255, 255) }
+        let tint_a = poke_war.rl.rgba(tint.r, tint.g, tint.b, (255.0 * alpha).to_u8())
+        let tex = spr.tex
+        poke_war.rl.Raylib.draw_texture_pro(move tex, move src, move dst, move origin, rot, move tint_a)
+
+        if u.status == poke_war.species.STATUS_FREEZE && !u.fainting {
+            let ix = (px - draw_w * 0.48).to_i32()
+            let iy = (py - hover - draw_h * 0.96).to_i32()
+            let iw = (draw_w * 0.96).to_i32()
+            let ih = (draw_h * 0.98).to_i32()
+            poke_war.rl.Raylib.draw_rectangle(ix, iy, iw, ih, move poke_war.rl.rgba(156, 226, 255, 118))
+            poke_war.rl.Raylib.draw_rectangle_lines_ex(
+                move poke_war.rl.rect(ix.to_f32(), iy.to_f32(), iw.to_f32(), ih.to_f32()),
+                2.0, move poke_war.rl.rgba(224, 248, 255, 235)
+            )
+        }
+    }
+}
+
+priv fn draw_unit_overlays(sim: BattleSim, cat: poke_war.species.SpeciesCatalog, vx0: f32, vy0: f32, vx1: f32, vy1: f32) needs { poke_war.rl.Raylib } {
+    if sim.cam_zoom < 0.55 && sim.units.len() > 1200 { return }
+    for i in 0..sim.units.len() {
+        let u = sim.units[i]
+        if u.fainting || u.x < vx0 || u.x > vx1 || u.y < vy0 || u.y > vy1 { continue }
+        let sp_i = u.display_species.to_u64()
+        let spr = cat.sprites[sp_i]
+        if !spr.loaded { continue }
+        let show_hp = u.hp < u.max_hp * 0.99
+        if !show_hp && u.level < 3 { continue }
+
+        let sp_fly = cat.defs[sp_i].is_flying
+        let sp_rad = cat.defs[sp_i].radius
+        let sp_scale = cat.defs[sp_i].scale
+        let spd = std.f32.hypot(u.vx, u.vy)
+        let hover = if sp_fly { 10.0 + std.f32.sin(sim.time * 5.2 + u.hop_phase) * 3.5 } else { 0.0 }
+        let hop = if !sp_fly && spd > 8.0 && u.status != poke_war.species.STATUS_FREEZE { std.f32.abs(std.f32.sin(u.hop_phase)) * 5.2 } else { 0.0 }
+        let draw_h = spr.trim_h.to_f32() * 1.18 * sp_scale
+        let px = std.f32.round(u.x + u.lunge_x).to_i32()
+        let top_y = std.f32.round(u.y + u.lunge_y - hover - hop - draw_h).to_i32()
+
+        if show_hp {
+            let bw = std.f32.clamp(sp_rad * 1.6, 24.0, 38.0).to_i32()
+            let bh = 4i32
+            let bx = px - bw / 2
+            let by = top_y - 7
+            let frac = std.f32.clamp(u.hp / u.max_hp, 0.0, 1.0)
+            let fw0 = std.f32.round(bw.to_f32() * frac).to_i32()
+            let fill_w = if fw0 < 1 && u.hp > 0.0 { 1 } else { fw0 }
+            let hp_col = if frac > 0.5 { poke_war.rl.rgb(62, 204, 82) }
+                else if frac > 0.22 { poke_war.rl.rgb(248, 188, 32) }
+                else { poke_war.rl.rgb(236, 62, 52) }
+            poke_war.rl.Raylib.draw_rectangle(bx - 1, by - 1, bw + 2, bh + 2, move poke_war.rl.rgba(24, 26, 34, 240))
+            poke_war.rl.Raylib.draw_rectangle(bx, by, bw, bh, move poke_war.rl.rgba(56, 60, 72, 240))
+            poke_war.rl.Raylib.draw_rectangle(bx, by, fill_w, bh, move hp_col)
+            poke_war.rl.Raylib.draw_rectangle(bx, by, fill_w, 1, move poke_war.rl.rgba(255, 255, 255, 90))
+        }
+        if u.level >= 3 {
+            let sy = top_y - (if show_hp { 15 } else { 8 })
+            if u.level >= 5 { draw_pixel_star(px - 6, sy); draw_pixel_star(px + 6, sy) }
+            else { draw_pixel_star(px, sy) }
+        }
+    }
+}
+
+priv fn draw_projectile(pr: Projectile) needs { poke_war.rl.Raylib } {
+    let c = poke_war.types.type_color(pr.mtype)
+    let dk = poke_war.types.type_dark_color(pr.mtype)
+    let x = (std.f32.round(pr.x).to_i32() / 2) * 2
+    let y = (std.f32.round(pr.y).to_i32() / 2) * 2
+    let r = std.f32.max(4.0, std.f32.round(pr.radius * 0.78)).to_i32()
+    let white = poke_war.rl.rgb(255, 255, 255)
+
+    if pr.is_fire_blast {
+        for k in 0i32..5i32 {
+            let a = pr.spin * 0.35 + k.to_f32() * 1.256637
+            let step = 2i32
+            while step <= r + 4 {
+                let sx = x + ((std.f32.cos(a) * step.to_f32()).to_i32() / 2) * 2
+                let sy = y + ((std.f32.sin(a) * step.to_f32()).to_i32() / 2) * 2
+                poke_war.rl.Raylib.draw_rectangle(sx - 4, sy - 4, 8, 8, move poke_war.rl.rgba(228, 68, 18, 245))
+                poke_war.rl.Raylib.draw_rectangle(sx - 2, sy - 2, 4, 4, move poke_war.rl.rgb(255, 212, 64))
+                step = step + 4
+            }
+        }
+        poke_war.rl.Raylib.draw_rectangle(x - 6, y - 6, 12, 12, move poke_war.rl.rgb(255, 242, 148))
+    } else if pr.mtype == poke_war.types.TYPE_WATER {
+        let wdk = poke_war.rl.rgb(32, 98, 182)
+        poke_war.rl.Raylib.draw_rectangle(x - r, y - r + 2, r * 2, r * 2 - 4, move wdk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r, r * 2 - 4, r * 2, move wdk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, move poke_war.rl.rgb(68, 174, 250))
+        let sp = std.num.max(2, r / 2)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 3, y - r + 3, sp, sp, move poke_war.rl.rgb(232, 250, 255))
+    } else if pr.mtype == poke_war.types.TYPE_GRASS {
+        let phase = ((pr.spin * 2.5).to_i32()) & 3
+        let l_out = poke_war.rl.rgb(28, 88, 36)
+        let l_mid = poke_war.rl.rgb(78, 188, 66)
+        let l_hi = poke_war.rl.rgb(164, 236, 106)
+        if phase == 0 || phase == 2 {
+            poke_war.rl.Raylib.draw_rectangle(x - 8, y - 2, 16, 4, move l_out)
+            poke_war.rl.Raylib.draw_rectangle(x - 6, y - 4, 12, 8, move l_out)
+            poke_war.rl.Raylib.draw_rectangle(x - 6, y - 2, 12, 4, move l_mid)
+            poke_war.rl.Raylib.draw_rectangle(x - 4, y - 2, 6, 2, move l_hi)
+        } else {
+            poke_war.rl.Raylib.draw_rectangle(x - 2, y - 8, 4, 16, move l_out)
+            poke_war.rl.Raylib.draw_rectangle(x - 4, y - 6, 8, 12, move l_out)
+            poke_war.rl.Raylib.draw_rectangle(x - 2, y - 6, 4, 12, move l_mid)
+            poke_war.rl.Raylib.draw_rectangle(x - 2, y - 4, 2, 6, move l_hi)
+        }
+    } else if pr.mtype == poke_war.types.TYPE_GHOST {
+        let ga = poke_war.rl.rgba(132, 78, 196, 190)
+        poke_war.rl.Raylib.draw_rectangle(x - r - 2, y - r, r * 2 + 4, r * 2, move ga)
+        poke_war.rl.Raylib.draw_rectangle(x - r, y - r - 2, r * 2, r * 2 + 4, move ga)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, move poke_war.rl.rgb(44, 22, 82))
+        poke_war.rl.Raylib.draw_rectangle(x - 2, y - 2, 4, 4, move poke_war.rl.rgb(206, 158, 255))
+    } else if pr.mtype == poke_war.types.TYPE_ROCK {
+        let rk = poke_war.rl.rgb(68, 60, 54)
+        poke_war.rl.Raylib.draw_rectangle(x - r, y - r + 2, r * 2, r * 2 - 4, move rk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r, r * 2 - 4, r * 2, move rk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, move poke_war.rl.rgb(164, 148, 118))
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r - 2, r - 2, move poke_war.rl.rgb(210, 198, 174))
+    } else if pr.mtype == poke_war.types.TYPE_NORMAL {
+        draw_pixel_star(x, y)
+    } else if pr.mtype == poke_war.types.TYPE_FIRE {
+        let fdk = poke_war.rl.rgb(196, 48, 18)
+        poke_war.rl.Raylib.draw_rectangle(x - r, y - r + 2, r * 2, r * 2 - 4, move fdk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r, r * 2 - 4, r * 2, move fdk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, move poke_war.rl.rgb(250, 124, 28))
+        poke_war.rl.Raylib.draw_rectangle(x - r / 2, y - r / 2, r, r, move poke_war.rl.rgb(255, 232, 98))
+    } else if pr.mtype == poke_war.types.TYPE_ICE {
+        let idk = poke_war.rl.rgb(66, 146, 206)
+        poke_war.rl.Raylib.draw_rectangle(x - r, y - 2, r * 2, 4, move idk)
+        poke_war.rl.Raylib.draw_rectangle(x - 2, y - r, 4, r * 2, move idk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, move poke_war.rl.rgb(174, 238, 255))
+        poke_war.rl.Raylib.draw_rectangle(x - 2, y - 2, 4, 4, move white)
+    } else {
+        poke_war.rl.Raylib.draw_rectangle(x - r, y - r + 2, r * 2, r * 2 - 4, move dk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r, r * 2 - 4, r * 2, move dk)
+        poke_war.rl.Raylib.draw_rectangle(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, move c)
+        poke_war.rl.Raylib.draw_rectangle(x - 2, y - 2, 4, 4, move white)
+    }
+}
+
+@overflow(wrap)
+priv fn lcg_next(s: u32) -> u32 {
+    s * 1664525u32 + 1013904223u32
+}
+
+priv fn draw_beam(b: BeamVfx) needs { poke_war.rl.Raylib } {
+    let t = std.f32.clamp(b.life / b.max_life, 0.0, 1.0)
+    let c = poke_war.types.type_color(b.mtype)
+    let dk = poke_war.types.type_dark_color(b.mtype)
+
+    if b.is_lightning {
+        let prev = poke_war.rl.vec2(b.x0, b.y0)
+        let rng = b.seed
+        for s in 1i32..=8i32 {
+            let frac = s.to_f32() / 8.0
+            let lx = b.x0 + (b.x1 - b.x0) * frac
+            let ly = b.y0 + (b.y1 - b.y0) * frac
+            if s < 8 {
+                rng = lcg_next(rng)
+                let jx = ((rng & 255u32).to_f32() / 127.5 - 1.0) * 16.0
+                rng = lcg_next(rng)
+                let jy = ((rng & 255u32).to_f32() / 127.5 - 1.0) * 14.0
+                lx = std.f32.floor((lx + jx) * 0.5) * 2.0
+                ly = std.f32.floor((ly + jy) * 0.5) * 2.0
+            }
+            let cur = poke_war.rl.vec2(lx, ly)
+            poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 2.2 * t, move poke_war.rl.rgba(184, 128, 12, (165.0 * t).to_u8()))
+            poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 1.45 * t, move poke_war.rl.rgba(255, 214, 38, (245.0 * t).to_u8()))
+            poke_war.rl.Raylib.draw_line_ex(move prev, move cur, b.width * 0.65 * t, move poke_war.rl.rgba(255, 255, 232, (255.0 * t).to_u8()))
+            prev = cur
+        }
+        let ix = (b.x1.to_i32() / 2) * 2
+        let iy = (b.y1.to_i32() / 2) * 2
+        let br = (12.0 * t).to_i32()
+        let bc = poke_war.rl.rgba(255, 248, 178, (245.0 * t).to_u8())
+        poke_war.rl.Raylib.draw_rectangle(ix - br, iy - 2, br * 2, 4, move bc)
+        poke_war.rl.Raylib.draw_rectangle(ix - 2, iy - br, 4, br * 2, move bc)
+    } else {
+        let p0 = poke_war.rl.vec2(b.x0, b.y0)
+        let p1 = poke_war.rl.vec2(b.x1, b.y1)
+        poke_war.rl.Raylib.draw_line_ex(move p0, move p1, b.width * 1.95 * t, move poke_war.rl.rgba(dk.r, dk.g, dk.b, (140.0 * t).to_u8()))
+        poke_war.rl.Raylib.draw_line_ex(move p0, move p1, b.width * 1.35 * t, move poke_war.rl.rgba(c.r, c.g, c.b, (240.0 * t).to_u8()))
+        poke_war.rl.Raylib.draw_line_ex(move p0, move p1, b.width * 0.55 * t, move poke_war.rl.rgba(255, 255, 255, (250.0 * t).to_u8()))
+        let ox = (b.x0.to_i32() / 2) * 2
+        let oy = (b.y0.to_i32() / 2) * 2
+        let orad = (b.width * 0.85 * t).to_i32()
+        poke_war.rl.Raylib.draw_rectangle(ox - orad, oy - orad, orad * 2, orad * 2, move poke_war.rl.rgba(255, 255, 255, (220.0 * t).to_u8()))
+    }
+}
+
+priv fn draw_pixel_shockwave(r: RingVfx) needs { poke_war.rl.Raylib } {
+    let t = std.f32.clamp(r.life / r.max_life, 0.0, 1.0)
+    let c = poke_war.types.type_color(r.mtype)
+    let dk = poke_war.types.type_dark_color(r.mtype)
+    for s in 0i32..24i32 {
+        let ang = s.to_f32() * (6.283185 / 24.0) + (1.0 - t) * 0.6
+        let px = ((r.x + std.f32.cos(ang) * r.radius).to_i32() / 2) * 2
+        let py = ((r.y + std.f32.sin(ang) * r.radius * 0.72).to_i32() / 2) * 2
+        let sz = if (s & 1) != 0 { 4 } else { 6 }
+        poke_war.rl.Raylib.draw_rectangle(px - sz / 2 - 1, py - sz / 2 - 1, sz + 2, sz + 2, move poke_war.rl.rgba(dk.r, dk.g, dk.b, (195.0 * t).to_u8()))
+        poke_war.rl.Raylib.draw_rectangle(px - sz / 2, py - sz / 2, sz, sz, move poke_war.rl.rgba(c.r, c.g, c.b, (245.0 * t).to_u8()))
+        if (s & 3) == 0 {
+            poke_war.rl.Raylib.draw_rectangle(px - 1, py - 1, 2, 2, move poke_war.rl.rgba(255, 255, 255, (230.0 * t).to_u8()))
+        }
+    }
+}
+
+pub fn BattleSim.render(mut sim: BattleSim, cat: poke_war.species.SpeciesCatalog, ui_font: poke_war.rl.Font) needs { poke_war.rl.Raylib } {
+    let z = std.f32.max(sim.cam_zoom, 0.1)
+    let half_w = (sim.view_w.to_f32() * 0.5) / z + 96.0
+    let half_h = (sim.view_h.to_f32() * 0.5) / z + 96.0
+    let vx0 = sim.cam_x - half_w
+    let vx1 = sim.cam_x + half_w
+    let vy0 = sim.cam_y - half_h
+    let vy1 = sim.cam_y + half_h
+
+    let ww = poke_war.terrain.WORLD_W
+    let wh = poke_war.terrain.WORLD_H
+    poke_war.rl.Raylib.draw_rectangle_lines_ex(
+        move poke_war.rl.rect(8.0, 8.0, (ww - 16).to_f32(), (wh - 16).to_f32()),
+        3.0, move poke_war.rl.rgba(228, 232, 240, 220)
+    )
+
+    sim.terrain.draw_surfaces(sim.time)
+
+    if sim.team_battle {
+        let mid = ww / 2
+        let y = 32i32
+        while y < wh - 32 {
+            poke_war.rl.Raylib.draw_rectangle(mid - 1, y, 3, 12, move poke_war.rl.rgba(184, 192, 208, 170))
+            y = y + 22
+        }
+        let blank = poke_war.rl.rgba(0, 0, 0, 0)
+        poke_war.rl.Raylib.draw_rectangle_gradient_h(8, 8, 28, wh - 16, move poke_war.rl.rgba(236, 68, 62, 34), move blank)
+        poke_war.rl.Raylib.draw_rectangle_gradient_h(ww - 36, 8, 28, wh - 16, move blank, move poke_war.rl.rgba(44, 118, 240, 34))
+    }
+
+    for i in 0..sim.rings.len() {
+        let r = sim.rings[i]
+        if !r.active { continue }
+        if r.x + r.max_radius < vx0 || r.x - r.max_radius > vx1 || r.y + r.max_radius < vy0 || r.y - r.max_radius > vy1 { continue }
+        draw_pixel_shockwave(r)
+    }
+
+    for i in 0..sim.particles.len() {
+        let p = sim.particles[i]
+        if !p.active || !p.is_ring { continue }
+        if p.x < vx0 || p.x > vx1 || p.y < vy0 || p.y > vy1 { continue }
+        let t = std.f32.clamp(p.life / p.max_life, 0.0, 1.0)
+        let r = p.size * (1.0 + (1.0 - t) * 0.85)
+        poke_war.rl.Raylib.draw_ellipse_lines(p.x.to_i32(), p.y.to_i32(), r, r * 0.45, move poke_war.rl.rgba(222, 248, 255, (190.0 * t).to_u8()))
+    }
+
+    // O(N) Counting-Bucket Y-Sort
+    for b in 0..sim.y_head.len() { sim.y_head[b] = -1 }
+    let node_cnt = 0i32
+    for i in 0..sim.terrain.props.len() {
+        let p = sim.terrain.props[i]
+        if !p.active || p.x < vx0 || p.x > vx1 || p.y < vy0 || p.y > vy1 { continue }
+        let b = clampi((p.y / Y_BUCKET_STEP.to_f32()).to_i32(), 0, Y_BUCKETS - 1).to_u64()
+        let nu = node_cnt.to_u64()
+        sim.y_kind[nu] = 0u8
+        sim.y_idx[nu] = i.to_i32()
+        sim.y_next[nu] = sim.y_head[b]
+        sim.y_head[b] = node_cnt
+        node_cnt = node_cnt + 1
+    }
+    let vis_units = 0i32
+    for i in 0..sim.units.len() {
+        let u = sim.units[i]
+        if u.x < vx0 || u.x > vx1 || u.y < vy0 || u.y > vy1 { continue }
+        let b = clampi((u.y / Y_BUCKET_STEP.to_f32()).to_i32(), 0, Y_BUCKETS - 1).to_u64()
+        let nu = node_cnt.to_u64()
+        sim.y_kind[nu] = 1u8
+        sim.y_idx[nu] = i.to_i32()
+        sim.y_next[nu] = sim.y_head[b]
+        sim.y_head[b] = node_cnt
+        node_cnt = node_cnt + 1
+        vis_units = vis_units + 1
+    }
+
+    let dense_lod = vis_units > 1200 || sim.cam_zoom < 0.56
+    for b in 0..sim.y_head.len() {
+        let cur = sim.y_head[b]
+        while cur >= 0 {
+            let cu = cur.to_u64()
+            if sim.y_kind[cu] == 0u8 {
+                let p = sim.terrain.props[sim.y_idx[cu].to_u64()]
+                sim.terrain.draw_prop(p, sim.time)
+            } else {
+                let u = sim.units[sim.y_idx[cu].to_u64()]
+                draw_unit(sim, cat, u, dense_lod)
+            }
+            cur = sim.y_next[cu]
+        }
+    }
+
+    draw_unit_overlays(sim, cat, vx0, vy0, vx1, vy1)
+
+    for i in 0..sim.projs.len() {
+        let pr = sim.projs[i]
+        if !pr.active || pr.x < vx0 || pr.x > vx1 || pr.y < vy0 || pr.y > vy1 { continue }
+        draw_projectile(pr)
+    }
+    for i in 0..sim.beams.len() {
+        if sim.beams[i].active { draw_beam(sim.beams[i]) }
+    }
+
+    for i in 0..sim.particles.len() {
+        let p = sim.particles[i]
+        if !p.active || p.is_ring || p.x < vx0 || p.x > vx1 || p.y < vy0 || p.y > vy1 { continue }
+        let t = std.f32.clamp(p.life / p.max_life, 0.0, 1.0)
+        let sz0 = (std.f32.max(2.0, std.f32.round(p.size * (0.45 + 0.55 * t))).to_i32() / 2) * 2
+        let sz = if sz0 < 2 { 2 } else { sz0 }
+        let px = (p.x.to_i32() / 2) * 2
+        let py = (p.y.to_i32() / 2) * 2
+        poke_war.rl.Raylib.draw_rectangle(px - sz / 2, py - sz / 2, sz, sz,
+                                          move poke_war.rl.rgba(p.col.r, p.col.g, p.col.b, (p.col.a.to_f32() * t).to_u8()))
+    }
+
+    let oxs: [f32; 8] = [-1.8, 1.8, 0.0, 0.0, -1.3, 1.3, -1.3, 1.3]
+    let oys: [f32; 8] = [0.0, 0.0, -1.8, 1.8, -1.3, -1.3, 1.3, 1.3]
+    for i in 0..sim.floaters.len() {
+        if !sim.floaters[i].active { continue }
+        let fx = sim.floaters[i].x
+        let fy = sim.floaters[i].y
+        if fx < vx0 || fx > vx1 || fy < vy0 || fy > vy1 { continue }
+        let t = std.f32.clamp(sim.floaters[i].life / sim.floaters[i].max_life, 0.0, 1.0)
+        let a = std.f32.clamp(t * 2.4, 0.0, 1.0)
+        let fsz = (14.5 * sim.floaters[i].scale) / std.f32.max(sim.cam_zoom, 0.55)
+        let sz = poke_war.rl.measure_text(ui_font, sim.floaters[i].text, fsz, 0.5)
+        let pos_x = std.f32.floor(fx - sz.x * 0.5)
+        let pos_y = std.f32.floor(fy)
+        let out = poke_war.rl.rgba(24, 24, 30, (245.0 * a).to_u8())
+        for k in 0..8 {
+            poke_war.rl.draw_text(ui_font, sim.floaters[i].text, pos_x + oxs[k], pos_y + oys[k], fsz, 0.5, out)
+        }
+        let fc = sim.floaters[i].col
+        let tc = poke_war.rl.rgba(
+            std.f32.min(255.0, fc.r.to_f32() + 32.0).to_u8(),
+            std.f32.min(255.0, fc.g.to_f32() + 32.0).to_u8(),
+            std.f32.min(255.0, fc.b.to_f32() + 32.0).to_u8(),
+            (255.0 * a).to_u8(),
+        )
+        poke_war.rl.draw_text(ui_font, sim.floaters[i].text, pos_x, pos_y, fsz, 0.5, tc)
+    }
+}

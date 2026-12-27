@@ -1,0 +1,174 @@
+namespace poke_war.audio
+
+// Procedural GBA Chiptune SFX Synthesizer written in pure Blood
+
+pub const SFX_PLACE: i32 = 0
+pub const SFX_ERASE: i32 = 1
+pub const SFX_CLEAR: i32 = 2
+pub const SFX_UI_CLICK: i32 = 3
+pub const SFX_HIT_NORMAL: i32 = 4
+pub const SFX_HIT_SUPER: i32 = 5
+pub const SFX_HIT_RESIST: i32 = 6
+pub const SFX_HIT_IMMUNE: i32 = 7
+pub const SFX_FIRE: i32 = 8
+pub const SFX_WATER: i32 = 9
+pub const SFX_ELECTRIC: i32 = 10
+pub const SFX_ICE: i32 = 11
+pub const SFX_PSYCHIC: i32 = 12
+pub const SFX_EXPLOSION: i32 = 13
+pub const SFX_LEVEL_UP: i32 = 14
+pub const SFX_FAINT: i32 = 15
+pub const SFX_BERRY: i32 = 16
+pub const SFX_COUNT: i32 = 17
+
+const SAMPLE_RATE: u32 = 22050u32
+
+pub struct AudioBank {
+    sounds: Vec<poke_war.rl.Sound>
+    last_play_time: Vec<f32>
+    ready: bool
+    muted: bool
+    rng: std.rand.Rng
+}
+
+priv fn gba_square(phase: f32, duty: f32) -> f32 {
+    let f = phase - std.f32.floor(phase)
+    if f < duty { 1.0 } else { -1.0 }
+}
+
+priv fn gba_triangle(phase: f32) -> f32 {
+    let f = phase - std.f32.floor(phase)
+    if f < 0.5 { 4.0 * f - 1.0 } else { 3.0 - 4.0 * f }
+}
+
+priv fn synth_tone(duration: f32, f0: f32, f1: f32, wave_type: i32, vol: f32, duty: f32) -> poke_war.rl.Sound needs { poke_war.rl.Platform } {
+    let n_raw = (duration * 22050.0).to_i32()
+    let n = if n_raw < 64 { 64 } else { n_raw }
+    let pcm = Vec.with_capacity<i16>(n.to_u64())
+    let phase: f32 = 0.0
+    let rng = std.rand.seeded(1234567u64)
+    let nf = n.to_f32()
+    for i in 0..n {
+        let t = i.to_f32() / nf
+        let freq = f0 + (f1 - f0) * t
+        phase = phase + freq / 22050.0
+        let env = 1.0 - t
+        if t < 0.04 { env = env * (t / 0.04) }
+        let sample = if wave_type == 0 {
+            gba_square(phase, duty)
+        } else if wave_type == 1 {
+            gba_triangle(phase)
+        } else if wave_type == 2 {
+            std.f32.sin(phase * 6.283185)
+        } else {
+            let noise = rng.unit_f32() * 2.0 - 1.0
+            noise * 0.7 + gba_square(phase, 0.25) * 0.3
+        }
+        let v = std.f32.clamp(sample * env * vol * 28000.0, -32000.0, 32000.0)
+        pcm.push(v.to_i16())
+    }
+    poke_war.rl.Platform.load_sound_pcm(pcm, n.to_u32(), SAMPLE_RATE)
+}
+
+priv fn synth_arpeggio(notes: [f32], step_dur: f32, vol: f32) -> poke_war.rl.Sound needs { poke_war.rl.Platform } {
+    let step_n_raw = (step_dur * 22050.0).to_i32()
+    let step_n = if step_n_raw < 32 { 32 } else { step_n_raw }
+    let total = step_n * notes.len().to_i32()
+    let pcm = Vec.with_capacity<i16>(total.to_u64())
+    let phase: f32 = 0.0
+    let step_nf = step_n.to_f32()
+    for k in 0..notes.len() {
+        let freq = notes[k]
+        for i in 0..step_n {
+            let t = i.to_f32() / step_nf
+            phase = phase + freq / 22050.0
+            let env = 1.0 - t * 0.75
+            if t < 0.05 { env = env * (t / 0.05) }
+            let s = gba_square(phase, 0.25) * 0.65 + gba_triangle(phase * 2.0) * 0.35
+            let v = std.f32.clamp(s * env * vol * 24000.0, -32000.0, 32000.0)
+            pcm.push(v.to_i16())
+        }
+    }
+    poke_war.rl.Platform.load_sound_pcm(pcm, total.to_u32(), SAMPLE_RATE)
+}
+
+pub fn AudioBank.silent() -> AudioBank {
+    AudioBank {
+        sounds: Vec.new<poke_war.rl.Sound>(),
+        last_play_time: Vec.filled<f32>(SFX_COUNT.to_u64(), 0.0),
+        ready: false,
+        muted: false,
+        rng: std.rand.seeded(987654321u64),
+    }
+}
+
+pub fn AudioBank.init() -> AudioBank needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    poke_war.rl.Raylib.init_audio_device()
+    if !poke_war.rl.Raylib.is_audio_device_ready() {
+        return AudioBank.silent()
+    }
+    let sounds = Vec.with_capacity<poke_war.rl.Sound>(SFX_COUNT.to_u64())
+    sounds.push(synth_tone(0.065, 340.0, 590.0, 1, 0.38, 0.5))
+    sounds.push(synth_tone(0.075, 360.0, 180.0, 2, 0.28, 0.5))
+    sounds.push(synth_tone(0.18, 480.0, 140.0, 1, 0.36, 0.5))
+    sounds.push(synth_tone(0.045, 640.0, 820.0, 2, 0.25, 0.5))
+    sounds.push(synth_tone(0.085, 240.0, 110.0, 3, 0.36, 0.5))
+    let se_notes: [f32; 3] = [523.25, 698.46, 1046.5]
+    sounds.push(synth_arpeggio(se_notes, 0.042, 0.42))
+    sounds.push(synth_tone(0.095, 155.0, 92.0, 1, 0.34, 0.5))
+    sounds.push(synth_tone(0.070, 760.0, 690.0, 2, 0.24, 0.5))
+    sounds.push(synth_tone(0.16, 210.0, 120.0, 3, 0.30, 0.25))
+    sounds.push(synth_tone(0.15, 420.0, 260.0, 2, 0.32, 0.5))
+    sounds.push(synth_tone(0.14, 980.0, 340.0, 0, 0.30, 0.15))
+    sounds.push(synth_tone(0.16, 1180.0, 720.0, 2, 0.28, 0.5))
+    sounds.push(synth_tone(0.20, 520.0, 880.0, 0, 0.26, 0.5))
+    sounds.push(synth_tone(0.34, 140.0, 42.0, 3, 0.55, 0.5))
+    let lv_notes: [f32; 4] = [523.25, 659.25, 783.99, 1046.5]
+    sounds.push(synth_arpeggio(lv_notes, 0.055, 0.34))
+    sounds.push(synth_tone(0.22, 380.0, 110.0, 0, 0.26, 0.25))
+    let br_notes: [f32; 2] = [587.33, 880.0]
+    sounds.push(synth_arpeggio(br_notes, 0.050, 0.28))
+
+    for i in 0..sounds.len() {
+        let s = sounds[i]
+        poke_war.rl.Raylib.set_sound_volume(move s, 0.55)
+    }
+
+    AudioBank {
+        sounds,
+        last_play_time: Vec.filled<f32>(SFX_COUNT.to_u64(), 0.0),
+        ready: true,
+        muted: false,
+        rng: std.rand.seeded(987654321u64),
+    }
+}
+
+pub fn AudioBank.shutdown(mut a: AudioBank) needs { poke_war.rl.Raylib } {
+    if !a.ready { return }
+    for i in 0..a.sounds.len() {
+        let s = a.sounds[i]
+        poke_war.rl.Raylib.unload_sound(move s)
+    }
+    a.sounds.clear()
+    poke_war.rl.Raylib.close_audio_device()
+    a.ready = false
+}
+
+pub fn AudioBank.play(mut a: AudioBank, id: i32, pitch_jitter: f32) needs { poke_war.rl.Raylib } {
+    if !a.ready || a.muted || id < 0 || id >= SFX_COUNT { return }
+    let idx = id.to_u64()
+    if idx >= a.sounds.len() { return }
+    let now = poke_war.rl.Raylib.get_time().to_f32()
+    let min_gap = if id == SFX_PLACE || id == SFX_ERASE { 0.032 } else { 0.065 }
+    if now - a.last_play_time[idx] < min_gap { return }
+    a.last_play_time[idx] = now
+
+    let pitch: f32 = 1.0
+    if pitch_jitter > 0.0 {
+        let r = a.rng.unit_f32() * 2.0 - 1.0
+        pitch = pitch + r * pitch_jitter
+    }
+    let s = a.sounds[idx]
+    poke_war.rl.Raylib.set_sound_pitch(move s, pitch)
+    poke_war.rl.Raylib.play_sound(move s)
+}

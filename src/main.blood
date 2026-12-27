@@ -1,0 +1,360 @@
+namespace poke_war
+
+// POKE WAR — Pokemon FireRed Battle Draw written in pure Blood + raylib 5.5
+// Compiles to both Native macOS arm64 (`blood build`) and WebAssembly (`emcc` + `libraylib.a`)!
+
+priv struct App {
+    sim: poke_war.sim.BattleSim
+    ui: poke_war.ui.UiState
+    cat: poke_war.species.SpeciesCatalog
+    audio: poke_war.audio.AudioBank
+
+    dragging: bool
+    panning: bool
+    last_paint_world: poke_war.rl.Vector2
+    last_pan_screen: poke_war.rl.Vector2
+    dpr: f32
+    phys_w: i32
+    phys_h: i32
+
+    capture_mode: bool
+    capture_step: i32
+    capture_dir: str
+    rng: std.rand.Rng
+}
+
+priv fn sync_viewport_and_dpr(mut app: App) needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    if poke_war.rl.Platform.is_web() != 0 {
+        let css_w = poke_war.rl.Platform.get_inner_w()
+        let css_h = poke_war.rl.Platform.get_inner_h()
+        let dpr = poke_war.rl.Platform.get_dpr()
+        let phys_w = std.f32.round(css_w.to_f32() * dpr).to_i32()
+        let phys_h = std.f32.round(css_h.to_f32() * dpr).to_i32()
+        if phys_w != app.phys_w || phys_h != app.phys_h || css_w != app.sim.view_w || css_h != app.sim.view_h {
+            if phys_w != app.phys_w || phys_h != app.phys_h {
+                poke_war.rl.Raylib.set_window_size(phys_w, phys_h)
+                app.phys_w = phys_w
+                app.phys_h = phys_h
+            }
+            poke_war.rl.Platform.set_canvas_css(css_w, css_h)
+        }
+        app.dpr = dpr
+        if css_w != app.sim.view_w || css_h != app.sim.view_h {
+            app.sim.resize(css_w, css_h)
+        }
+    } else {
+        app.dpr = 1.0
+        let cur_w = poke_war.rl.Raylib.get_screen_width()
+        let cur_h = poke_war.rl.Raylib.get_screen_height()
+        if cur_w != app.sim.view_w || cur_h != app.sim.view_h {
+            app.sim.resize(cur_w, cur_h)
+        }
+    }
+}
+
+priv fn paint_at_world(mut app: App, wpos: poke_war.rl.Vector2, right_drag: bool) needs { poke_war.rl.Raylib } {
+    let world_r = app.ui.brush_radius / std.f32.max(app.sim.cam_zoom, 0.35)
+    if right_drag || app.ui.eraser_mode {
+        app.sim.erase(mut app.audio, wpos.x, wpos.y, world_r)
+    } else if app.ui.active_tab == poke_war.species.TAB_TERRAIN {
+        app.sim.terrain.paint(app.ui.selected_terrain, wpos.x, wpos.y, world_r)
+        app.audio.play(poke_war.audio.SFX_PLACE, 0.10)
+    } else {
+        app.sim.paint_units(app.cat, mut app.audio, app.ui.selected_species, wpos.x, wpos.y, world_r)
+    }
+}
+
+priv fn setup_showcase_scene(mut app: App) needs { poke_war.rl.Raylib } {
+    app.sim.clear()
+    app.sim.reset_camera()
+    app.sim.paused = true
+    app.sim.team_battle = false
+
+    let ox = poke_war.terrain.WORLD_W.to_f32() * 0.5 - 720.0
+    let oy = poke_war.terrain.WORLD_H.to_f32() * 0.5 - 450.0
+
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WATER, ox + 690.0, oy + 250.0, 68.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WATER, ox + 745.0, oy + 275.0, 58.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WATER, ox + 645.0, oy + 285.0, 52.0)
+
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_GRASS, ox + 310.0, oy + 560.0, 74.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_GRASS, ox + 385.0, oy + 590.0, 64.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TREE, ox + 265.0, oy + 515.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TREE, ox + 325.0, oy + 485.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TREE, ox + 405.0, oy + 520.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TREE, ox + 295.0, oy + 610.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_BERRY, ox + 445.0, oy + 565.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_BERRY, ox + 775.0, oy + 360.0, 16.0)
+
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_ICE, ox + 980.0, oy + 235.0, 56.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_ICE, ox + 1045.0, oy + 255.0, 48.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_LAVA, ox + 820.0, oy + 560.0, 54.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_LAVA, ox + 875.0, oy + 580.0, 44.0)
+
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WALL, ox + 560.0, oy + 380.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WALL, ox + 560.0, oy + 422.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WALL, ox + 565.0, oy + 464.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TRAP, ox + 650.0, oy + 440.0, 16.0)
+    app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TRAP, ox + 695.0, oy + 455.0, 16.0)
+
+    let tn = poke_war.sim.TEAM_NONE
+    for i in 0i32..16i32 {
+        let jx = app.rng.range_f32(-10.0, 10.0)
+        let jy = app.rng.range_f32(-9.0, 9.0)
+        let idx = app.sim.spawn_unit(app.cat, 0, ox + 225.0 + (i % 4).to_f32() * 36.0 + ((i / 4) & 1).to_f32() * 14.0 + jx,
+                                     oy + 252.0 + (i / 4).to_f32() * 38.0 + jy, tn)
+        if idx >= 0 { app.sim.units[idx.to_u64()].facing_x = 1.0 }
+    }
+    let _ = app.sim.spawn_unit(app.cat, 1, ox + 385.0, oy + 305.0, tn)
+    let _ = app.sim.spawn_unit(app.cat, 1, ox + 365.0, oy + 375.0, tn)
+
+    for i in 0i32..12i32 {
+        let jx = app.rng.range_f32(-9.0, 9.0)
+        let jy = app.rng.range_f32(-8.0, 8.0)
+        let idx = app.sim.spawn_unit(app.cat, 2, ox + 648.0 + (i % 4).to_f32() * 36.0 + ((i / 4) & 1).to_f32() * 12.0 + jx,
+                                     oy + 212.0 + (i / 4).to_f32() * 35.0 + jy, tn)
+        if idx >= 0 { app.sim.units[idx.to_u64()].facing_x = if (i % 3) == 0 { 1.0 } else { -1.0 } }
+    }
+    let _ = app.sim.spawn_unit(app.cat, 3, ox + 768.0, oy + 298.0, tn)
+    let _ = app.sim.spawn_unit(app.cat, 18, ox + 692.0, oy + 276.0, tn)
+
+    for i in 0i32..12i32 {
+        let jx = app.rng.range_f32(-10.0, 10.0)
+        let jy = app.rng.range_f32(-9.0, 9.0)
+        let idx = app.sim.spawn_unit(app.cat, 6, ox + 1005.0 + (i % 4).to_f32() * 38.0 + ((i / 4) & 1).to_f32() * 14.0 + jx,
+                                     oy + 392.0 + (i / 4).to_f32() * 38.0 + jy, tn)
+        if idx >= 0 { app.sim.units[idx.to_u64()].facing_x = -1.0 }
+    }
+    let _ = app.sim.spawn_unit(app.cat, 16, ox + 1068.0, oy + 255.0, tn)
+    let _ = app.sim.spawn_unit(app.cat, 27, ox + 1142.0, oy + 312.0, tn)
+    let _ = app.sim.spawn_unit(app.cat, 17, ox + 938.0, oy + 498.0, tn)
+
+    for i in 0i32..10i32 {
+        let jx = app.rng.range_f32(-9.0, 9.0)
+        let jy = app.rng.range_f32(-8.0, 8.0)
+        let idx = app.sim.spawn_unit(app.cat, 4, ox + 432.0 + (i % 5).to_f32() * 34.0 + ((i / 5) & 1).to_f32() * 12.0 + jx,
+                                     oy + 548.0 + (i / 5).to_f32() * 36.0 + jy, tn)
+        if idx >= 0 { app.sim.units[idx.to_u64()].facing_x = 1.0 }
+    }
+    let _ = app.sim.spawn_unit(app.cat, 5, ox + 495.0, oy + 515.0, tn)
+    let _ = app.sim.spawn_unit(app.cat, 11, ox + 740.0, oy + 560.0, tn)
+
+    for i in 0..app.sim.units.len() {
+        if (i % 5u64) == 0u64 { app.sim.units[i].xp = 95.0; app.sim.units[i].level = 3 }
+        if (i % 13u64) == 0u64 { app.sim.units[i].xp = 185.0; app.sim.units[i].level = 5 }
+    }
+    app.ui.active_tab = poke_war.species.TAB_STARTERS
+    app.ui.selected_species = 0
+    for i in 0..app.sim.particles.len() { app.sim.particles[i].active = false }
+    app.sim.rebuild_roster()
+}
+
+priv fn take_shot(path: str) needs { poke_war.rl.Raylib } {
+    let pb = poke_war.rl.cbytes(path)
+    poke_war.rl.Raylib.take_screenshot(pb)
+}
+
+priv fn update_and_draw_frame(mut app: App) needs { poke_war.rl.Raylib, poke_war.rl.Platform } {
+    sync_viewport_and_dpr(mut app)
+
+    if app.capture_mode {
+        app.ui.hide_cursor = true
+        let dir = app.capture_dir.clone()
+        if app.capture_step == 0 {
+            setup_showcase_scene(mut app)
+            app.sim.paused = true
+            app.ui.active_tab = poke_war.species.TAB_TERRAIN
+        } else if app.capture_step == 2 {
+            take_shot("$dir/01_blood_paused_terrain.png")
+            app.sim.paused = false
+        } else if app.capture_step >= 3 && app.capture_step <= 45 {
+            app.sim.update(app.cat, mut app.audio, 1.0 / 60.0)
+            if app.capture_step == 35 {
+                take_shot("$dir/02_blood_battle_action.png")
+            }
+        } else if app.capture_step == 46 {
+            app.sim.clear()
+            app.sim.set_team_battle(true)
+            app.ui.team_toggle_anim = 1.0
+            let mx = poke_war.terrain.WORLD_W.to_f32() * 0.5
+            let my = poke_war.terrain.WORLD_H.to_f32() * 0.5
+            app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_WATER, mx, my - 280.0, 140.0)
+            app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_LAVA, mx, my + 290.0, 125.0)
+            app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_GRASS, mx - 480.0, my + 160.0, 160.0)
+            app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_ICE, mx + 480.0, my - 180.0, 140.0)
+            for t in 0i32..10i32 {
+                app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TREE, mx - 540.0 + (t % 5).to_f32() * 65.0, my + 120.0 + (t / 5).to_f32() * 90.0, 16.0)
+                let ox_t: f32 = if (t % 2) != 0 { 45.0 } else { -45.0 }
+                app.sim.terrain.paint(poke_war.terrain.TERRAIN_TOOL_TRAP, mx + ox_t, my - 150.0 + t.to_f32() * 34.0, 16.0)
+            }
+            app.sim.swarm_surge(app.cat, mut app.audio, 2400)
+            app.sim.cam_zoom = 0.50
+            app.sim.target_zoom = 0.50
+            app.sim.toggle_pause()
+        } else if app.capture_step >= 47 && app.capture_step <= 115 {
+            app.sim.update(app.cat, mut app.audio, 1.0 / 60.0)
+            if app.capture_step == 90 {
+                take_shot("$dir/03_blood_heckswarm_2400.png")
+            }
+            if app.capture_step == 112 {
+                take_shot("$dir/04_blood_domino_clash.png")
+                app.capture_step = 9999
+            }
+        }
+        app.capture_step = app.capture_step + 1
+    } else {
+        app.ui.update_and_handle(mut app.sim, app.cat, mut app.audio)
+
+        let mp = poke_war.ui.get_mouse()
+        let wmp = app.sim.screen_to_world(mp)
+
+        if poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_MIDDLE) {
+            app.panning = true
+            app.last_pan_screen = mp
+        } else if poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_MIDDLE) && app.panning {
+            let z = std.f32.max(app.sim.cam_zoom, 0.25)
+            let dx = (app.last_pan_screen.x - mp.x) / z
+            let dy = (app.last_pan_screen.y - mp.y) / z
+            app.sim.pan_camera(dx, dy)
+            app.last_pan_screen = mp
+        }
+        if !poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_MIDDLE) { app.panning = false }
+
+        let ldown = poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_LEFT)
+        let rdown = poke_war.rl.Raylib.is_mouse_button_down(poke_war.rl.MOUSE_BUTTON_RIGHT)
+        let lpress = poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_LEFT)
+        let rpress = poke_war.rl.Raylib.is_mouse_button_pressed(poke_war.rl.MOUSE_BUTTON_RIGHT)
+
+        if (lpress || rpress) && !app.ui.mouse_over_ui {
+            app.dragging = true
+            app.last_paint_world = wmp
+            paint_at_world(mut app, wmp, rdown)
+        } else if (ldown || rdown) && app.dragging && !app.ui.mouse_over_ui {
+            let dx = wmp.x - app.last_paint_world.x
+            let dy = wmp.y - app.last_paint_world.y
+            let dist = std.f32.sqrt(dx * dx + dy * dy)
+            let world_r = app.ui.brush_radius / std.f32.max(app.sim.cam_zoom, 0.35)
+            let step = std.f32.max(12.0, world_r * 0.45)
+            if dist >= step {
+                let steps0 = (dist / step).to_i32()
+                let steps = if steps0 > 10 { 10 } else { steps0 }
+                let lx = app.last_paint_world.x
+                let ly = app.last_paint_world.y
+                for s in 1i32..=steps {
+                    let t = s.to_f32() / steps.to_f32()
+                    paint_at_world(mut app, poke_war.rl.vec2(lx + dx * t, ly + dy * t), rdown)
+                }
+                app.last_paint_world = wmp
+            }
+        }
+        if !ldown && !rdown { app.dragging = false }
+
+        app.sim.update(app.cat, mut app.audio, poke_war.rl.Raylib.get_frame_time())
+    }
+
+    poke_war.rl.Raylib.begin_drawing()
+    poke_war.rl.Raylib.clear_background(move poke_war.rl.rgb(252, 252, 250))
+
+    let cam = app.sim.get_camera()
+    cam.offset.x = cam.offset.x * app.dpr
+    cam.offset.y = cam.offset.y * app.dpr
+    cam.zoom = cam.zoom * app.dpr
+    if app.sim.screen_shake > 0.1 && !app.sim.paused {
+        cam.offset.x = cam.offset.x + app.rng.range_f32(-1.0, 1.0) * app.sim.screen_shake * app.dpr
+        cam.offset.y = cam.offset.y + app.rng.range_f32(-1.0, 1.0) * app.sim.screen_shake * app.dpr
+    }
+
+    poke_war.rl.Raylib.begin_mode_2d(move cam)
+    app.sim.render(app.cat, app.ui.font_bold)
+    poke_war.rl.Raylib.end_mode_2d()
+
+    if app.dpr > 1.01 {
+        let ui_cam = poke_war.rl.Camera2D {
+            offset: poke_war.rl.vec2(0.0, 0.0),
+            target: poke_war.rl.vec2(0.0, 0.0),
+            rotation: 0.0,
+            zoom: app.dpr,
+        }
+        poke_war.rl.Raylib.begin_mode_2d(move ui_cam)
+        app.ui.draw(app.sim, app.cat, app.audio)
+        poke_war.rl.Raylib.end_mode_2d()
+    } else {
+        app.ui.draw(app.sim, app.cat, app.audio)
+    }
+    poke_war.rl.Raylib.end_drawing()
+}
+
+pub fn main() {
+    provide { std.sys.Host, std.Unsafe, poke_war.rl.Raylib, poke_war.rl.Platform } {
+        let is_web = poke_war.rl.Platform.is_web() != 0
+        let capture_mode = false
+        let capture_dir = "."
+        let seed = poke_war.rl.Platform.time_seed()
+
+        if !is_web {
+            let args = std.os.args()
+            let i: u64 = 0
+            while i < args.len() {
+                if args[i] == "--capture" && i + 1 < args.len() {
+                    capture_mode = true
+                    capture_dir = args[i + 1].clone()
+                    seed = 42u64
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+            }
+        }
+
+        let win_w = if is_web { poke_war.rl.Platform.get_inner_w() } else { 1440 }
+        let win_h = if is_web { poke_war.rl.Platform.get_inner_h() } else { 900 }
+        let dpr: f32 = if is_web { poke_war.rl.Platform.get_dpr() } else { 1.0 }
+        let init_w = std.f32.round(win_w.to_f32() * dpr).to_i32()
+        let init_h = std.f32.round(win_h.to_f32() * dpr).to_i32()
+
+        if is_web {
+            poke_war.rl.Raylib.set_config_flags(poke_war.rl.FLAG_MSAA_4X_HINT)
+        } else {
+            poke_war.rl.Raylib.set_config_flags(
+                poke_war.rl.FLAG_WINDOW_RESIZABLE | poke_war.rl.FLAG_MSAA_4X_HINT | poke_war.rl.FLAG_WINDOW_HIGHDPI
+            )
+        }
+
+        let title_b = poke_war.rl.cbytes("POKE WAR - FireRed Battle Draw (Blood + Raylib)")
+        poke_war.rl.Raylib.init_window(init_w, init_h, title_b)
+        poke_war.rl.Raylib.set_target_fps(60)
+        if is_web {
+            poke_war.rl.Platform.set_canvas_css(win_w, win_h)
+        }
+
+        let audio = if capture_mode { poke_war.audio.AudioBank.silent() } else { poke_war.audio.AudioBank.init() }
+        let cat = poke_war.species.SpeciesCatalog.load("assets/sprites")
+        let sim = poke_war.sim.BattleSim.init(win_w, win_h, seed)
+        let ui = poke_war.ui.UiState.init("assets/fonts")
+
+        let app = App {
+            sim, ui, cat, audio,
+            dragging: false, panning: false,
+            last_paint_world: poke_war.rl.vec2(0.0, 0.0),
+            last_pan_screen: poke_war.rl.vec2(0.0, 0.0),
+            dpr, phys_w: init_w, phys_h: init_h,
+            capture_mode, capture_step: 0, capture_dir,
+            rng: std.rand.seeded(seed ^ 0xCAFEBABEu64),
+        }
+
+        while !poke_war.rl.Raylib.window_should_close() {
+            update_and_draw_frame(mut app)
+            if is_web {
+                poke_war.rl.Platform.yield_frame()
+            } else if app.capture_mode && app.capture_step > 500 {
+                break
+            }
+        }
+
+        app.ui.unload()
+        app.sim.shutdown()
+        app.cat.unload()
+        app.audio.shutdown()
+        poke_war.rl.Raylib.close_window()
+    }
+}

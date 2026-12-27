@@ -1,28 +1,35 @@
-RAYLIB_INC := third_party/raylib-5.5/src
-RAYLIB_NATIVE := build/raylib_native/libraylib.a
-RAYLIB_WEB := build/raylib_web/libraylib.a
+# POKE WAR — Pokemon FireRed Battle Draw in Blood + raylib 5.5 (Native macOS & WebAssembly)
 
-SRCS := src/types.c src/species.c src/terrain.c src/audio.c src/sim.c src/ui.c src/main.c
-CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -I$(RAYLIB_INC) -Isrc
+BLOOD ?= /Users/bcm/.blood/bin/blood
+EMCC ?= EM_CONFIG=$(CURDIR)/build/.emscripten emcc
 
-.PHONY: all native web clean
+RAYLIB_SRC := third_party/raylib-5.5/src
+RAYLIB_NATIVE_LIB := build/raylib_native/libraylib.a
+RAYLIB_WEB_LIB := build/raylib_web/libraylib.a
+WASM_IR_DIR := build/blood_wasm_ir
 
-all: native web
+.PHONY: all check test native web pages clean
 
-native: build/poke_war
+all: check test native web pages
 
-build/poke_war: $(SRCS) src/*.h $(RAYLIB_NATIVE)
+check:
+	$(BLOOD) check
+
+test:
+	$(BLOOD) test --release
+
+native:
 	@mkdir -p build
-	clang $(CFLAGS) -pthread $(SRCS) $(RAYLIB_NATIVE) \
-		-framework CoreVideo -framework IOKit -framework Cocoa -framework GLUT -framework OpenGL \
-		-lm -o build/poke_war
+	$(BLOOD) build poke_war.main --release -o build/poke_war
 
-web: web/index.html
-
-web/index.html: $(SRCS) src/*.h $(RAYLIB_WEB) web/shell.html
-	@mkdir -p web
-	EM_CONFIG=$(CURDIR)/build/.emscripten emcc $(CFLAGS) -DPLATFORM_WEB \
-		$(SRCS) $(RAYLIB_WEB) \
+web:
+	@mkdir -p build web
+	@rm -rf $(WASM_IR_DIR)
+	$(BLOOD) build poke_war.main --emit ir --target wasm32-unknown-unknown --release -o $(WASM_IR_DIR)
+	python3 scripts/patch_blood_wasm_rt.py $(WASM_IR_DIR)/0021-rt.ll
+	$(EMCC) -O2 -Wno-override-module \
+		-I$(RAYLIB_SRC) \
+		$(WASM_IR_DIR)/*.ll platform/bridge_web.c $(RAYLIB_WEB_LIB) \
 		-s USE_GLFW=3 \
 		-s ASYNCIFY \
 		-s ALLOW_MEMORY_GROWTH=1 \
@@ -33,5 +40,9 @@ web/index.html: $(SRCS) src/*.h $(RAYLIB_WEB) web/shell.html
 		--shell-file web/shell.html \
 		-o web/index.html
 
+pages: web
+	@mkdir -p docs
+	cp web/index.html web/index.js web/index.wasm web/index.data docs/
+
 clean:
-	rm -f build/poke_war web/index.html web/index.js web/index.wasm web/index.data
+	rm -rf build/poke_war $(WASM_IR_DIR) web/index.html web/index.js web/index.wasm web/index.data

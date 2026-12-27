@@ -1,0 +1,155 @@
+namespace poke_war.types
+
+// Generation III (Pokemon FireRed / LeafGreen) exact 17-Type Element Chart in Blood
+
+pub const TYPE_NONE: i32 = -1
+pub const TYPE_NORMAL: i32 = 0
+pub const TYPE_FIRE: i32 = 1
+pub const TYPE_WATER: i32 = 2
+pub const TYPE_ELECTRIC: i32 = 3
+pub const TYPE_GRASS: i32 = 4
+pub const TYPE_ICE: i32 = 5
+pub const TYPE_FIGHTING: i32 = 6
+pub const TYPE_POISON: i32 = 7
+pub const TYPE_GROUND: i32 = 8
+pub const TYPE_FLYING: i32 = 9
+pub const TYPE_PSYCHIC: i32 = 10
+pub const TYPE_BUG: i32 = 11
+pub const TYPE_ROCK: i32 = 12
+pub const TYPE_GHOST: i32 = 13
+pub const TYPE_DRAGON: i32 = 14
+pub const TYPE_DARK: i32 = 15
+pub const TYPE_STEEL: i32 = 16
+pub const TYPE_COUNT: i32 = 17
+
+// Encoded row-major 17x17 chart: 0 = 0x, 1 = 0.5x, 2 = 1x, 4 = 2x
+const GEN3_CHART: [u8; 289] = [
+    // NOR FIR WAT ELC GRS ICE FGT PSN GRD FLY PSY BUG RCK GHO DRG DRK STL
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 2, 2, 1, // NOR
+    2, 1, 1, 2, 4, 4, 2, 2, 2, 2, 2, 4, 1, 2, 1, 2, 4, // FIR
+    2, 4, 1, 2, 1, 2, 2, 2, 4, 2, 2, 2, 4, 2, 1, 2, 2, // WAT
+    2, 2, 4, 1, 1, 2, 2, 2, 0, 4, 2, 2, 2, 2, 1, 2, 2, // ELC
+    2, 1, 4, 2, 1, 2, 2, 1, 4, 1, 2, 1, 4, 2, 1, 2, 1, // GRS
+    2, 1, 1, 2, 4, 1, 2, 2, 4, 4, 2, 2, 2, 2, 4, 2, 1, // ICE
+    4, 2, 2, 2, 2, 4, 2, 1, 2, 1, 1, 1, 4, 0, 2, 4, 4, // FGT
+    2, 2, 2, 2, 4, 2, 2, 1, 1, 2, 2, 2, 1, 1, 2, 2, 0, // PSN
+    2, 4, 2, 4, 1, 2, 2, 4, 2, 0, 2, 1, 4, 2, 2, 2, 4, // GRD
+    2, 2, 2, 1, 4, 2, 4, 2, 2, 2, 2, 4, 1, 2, 2, 2, 1, // FLY
+    2, 2, 2, 2, 2, 2, 4, 4, 2, 2, 1, 2, 2, 2, 2, 0, 1, // PSY
+    2, 1, 2, 2, 4, 2, 1, 1, 2, 1, 4, 2, 2, 1, 2, 4, 1, // BUG
+    2, 4, 2, 2, 2, 4, 1, 2, 1, 4, 2, 4, 2, 2, 2, 2, 1, // RCK
+    0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 2, 2, 4, 2, 1, 1, // GHO
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 2, 1, // DRG
+    2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 4, 2, 2, 4, 2, 1, 1, // DRK
+    2, 1, 1, 1, 2, 4, 2, 2, 2, 2, 2, 2, 4, 2, 2, 2, 1, // STL
+]
+
+pub fn type_name(t: i32) -> str {
+    match t {
+        0 => "Normal",
+        1 => "Fire",
+        2 => "Water",
+        3 => "Electric",
+        4 => "Grass",
+        5 => "Ice",
+        6 => "Fighting",
+        7 => "Poison",
+        8 => "Ground",
+        9 => "Flying",
+        10 => "Psychic",
+        11 => "Bug",
+        12 => "Rock",
+        13 => "Ghost",
+        14 => "Dragon",
+        15 => "Dark",
+        16 => "Steel",
+        _ => "None",
+    }
+}
+
+pub fn type_short(t: i32) -> str {
+    match t {
+        0 => "NOR",
+        1 => "FIR",
+        2 => "WAT",
+        3 => "ELC",
+        4 => "GRS",
+        5 => "ICE",
+        6 => "FGT",
+        7 => "PSN",
+        8 => "GRD",
+        9 => "FLY",
+        10 => "PSY",
+        11 => "BUG",
+        12 => "RCK",
+        13 => "GHO",
+        14 => "DRG",
+        15 => "DRK",
+        16 => "STL",
+        _ => "---",
+    }
+}
+
+pub fn type_color(t: i32) -> poke_war.rl.Color {
+    match t {
+        0 => poke_war.rl.rgb(168, 168, 120),
+        1 => poke_war.rl.rgb(240, 120, 48),
+        2 => poke_war.rl.rgb(72, 144, 240),
+        3 => poke_war.rl.rgb(248, 200, 32),
+        4 => poke_war.rl.rgb(96, 192, 72),
+        5 => poke_war.rl.rgb(120, 212, 216),
+        6 => poke_war.rl.rgb(196, 52, 44),
+        7 => poke_war.rl.rgb(164, 68, 164),
+        8 => poke_war.rl.rgb(216, 176, 88),
+        9 => poke_war.rl.rgb(148, 144, 240),
+        10 => poke_war.rl.rgb(244, 84, 136),
+        11 => poke_war.rl.rgb(164, 184, 32),
+        12 => poke_war.rl.rgb(184, 156, 64),
+        13 => poke_war.rl.rgb(112, 88, 156),
+        14 => poke_war.rl.rgb(112, 64, 244),
+        15 => poke_war.rl.rgb(112, 88, 72),
+        16 => poke_war.rl.rgb(168, 168, 196),
+        _ => poke_war.rl.rgb(140, 140, 140),
+    }
+}
+
+pub fn type_dark_color(t: i32) -> poke_war.rl.Color {
+    let c = type_color(t)
+    poke_war.rl.rgb(
+        (c.r.to_f32() * 0.68).to_u8(),
+        (c.g.to_f32() * 0.68).to_u8(),
+        (c.b.to_f32() * 0.68).to_u8(),
+    )
+}
+
+pub fn single_multiplier(move_type: i32, def_type: i32) -> f32 {
+    if move_type < 0 || move_type >= TYPE_COUNT || def_type < 0 || def_type >= TYPE_COUNT {
+        return 1.0
+    }
+    let idx = (move_type * TYPE_COUNT + def_type).to_u64()
+    let v = GEN3_CHART[idx]
+    if v == 0u8 { 0.0 }
+    else if v == 1u8 { 0.5 }
+    else if v == 4u8 { 2.0 }
+    else { 1.0 }
+}
+
+pub fn multiplier(move_type: i32, def1: i32, def2: i32) -> f32 {
+    let m = single_multiplier(move_type, def1)
+    if def2 != TYPE_NONE && def2 != def1 {
+        m * single_multiplier(move_type, def2)
+    } else {
+        m
+    }
+}
+
+test "gen3_type_chart" {
+    // Charizard (Fire/Flying) takes 4x from Rock
+    assert multiplier(TYPE_ROCK, TYPE_FIRE, TYPE_FLYING) == 4.0
+    // Electric vs Ground is 0x
+    assert multiplier(TYPE_ELECTRIC, TYPE_GROUND, TYPE_ROCK) == 0.0
+    // Water vs Fire is 2x
+    assert multiplier(TYPE_WATER, TYPE_FIRE, TYPE_NONE) == 2.0
+    // Psychic vs Dark is 0x
+    assert multiplier(TYPE_PSYCHIC, TYPE_DARK, TYPE_NONE) == 0.0
+}

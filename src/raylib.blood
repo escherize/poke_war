@@ -1,0 +1,287 @@
+namespace poke_war.rl
+
+// Raylib 5.5 C-ABI Types & Bindings in pure Blood
+
+@repr(C) @derive(Copy, Eq)
+pub struct Color {
+    r: u8
+    g: u8
+    b: u8
+    a: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct Vector2 {
+    x: f32
+    y: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Rectangle {
+    x: f32
+    y: f32
+    width: f32
+    height: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Camera2D {
+    offset: Vector2
+    target: Vector2
+    rotation: f32
+    zoom: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct Image {
+    data: std.ffi.MutPtr<u8>
+    width: i32
+    height: i32
+    mipmaps: i32
+    format: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Texture2D {
+    id: u32
+    width: i32
+    height: i32
+    mipmaps: i32
+    format: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Font {
+    base_size: i32
+    glyph_count: i32
+    glyph_padding: i32
+    texture: Texture2D
+    recs: std.ffi.MutPtr<u8>
+    glyphs: std.ffi.MutPtr<u8>
+}
+
+@repr(C) @derive(Copy)
+pub struct AudioStream {
+    buffer: std.ffi.MutPtr<u8>
+    processor: std.ffi.MutPtr<u8>
+    sample_rate: u32
+    sample_size: u32
+    channels: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct Sound {
+    stream: AudioStream
+    frame_count: u32
+}
+
+// Raylib Config Flags
+pub const FLAG_WINDOW_RESIZABLE: u32 = 0x00000004u32
+pub const FLAG_MSAA_4X_HINT: u32 = 0x00000020u32
+pub const FLAG_WINDOW_HIGHDPI: u32 = 0x00002000u32
+
+// Pixel formats & texture filters
+pub const PIXELFORMAT_UNCOMPRESSED_R8G8B8A8: i32 = 7i32
+pub const TEXTURE_FILTER_POINT: i32 = 0i32
+pub const TEXTURE_FILTER_BILINEAR: i32 = 1i32
+
+// Mouse buttons
+pub const MOUSE_BUTTON_LEFT: i32 = 0i32
+pub const MOUSE_BUTTON_RIGHT: i32 = 1i32
+pub const MOUSE_BUTTON_MIDDLE: i32 = 2i32
+
+// Keyboard keys
+pub const KEY_SPACE: i32 = 32i32
+pub const KEY_MINUS: i32 = 45i32
+pub const KEY_ZERO: i32 = 48i32
+pub const KEY_ONE: i32 = 49i32
+pub const KEY_TWO: i32 = 50i32
+pub const KEY_THREE: i32 = 51i32
+pub const KEY_FOUR: i32 = 52i32
+pub const KEY_FIVE: i32 = 53i32
+pub const KEY_EQUAL: i32 = 61i32
+pub const KEY_A: i32 = 65i32
+pub const KEY_C: i32 = 67i32
+pub const KEY_D: i32 = 68i32
+pub const KEY_E: i32 = 69i32
+pub const KEY_H: i32 = 72i32
+pub const KEY_M: i32 = 77i32
+pub const KEY_R: i32 = 82i32
+pub const KEY_S: i32 = 83i32
+pub const KEY_T: i32 = 84i32
+pub const KEY_U: i32 = 85i32
+pub const KEY_W: i32 = 87i32
+pub const KEY_Z: i32 = 90i32
+pub const KEY_LEFT_BRACKET: i32 = 91i32
+pub const KEY_RIGHT_BRACKET: i32 = 93i32
+pub const KEY_ESCAPE: i32 = 256i32
+pub const KEY_TAB: i32 = 258i32
+pub const KEY_RIGHT: i32 = 262i32
+pub const KEY_LEFT: i32 = 263i32
+pub const KEY_DOWN: i32 = 264i32
+pub const KEY_UP: i32 = 265i32
+pub const KEY_KP_SUBTRACT: i32 = 333i32
+pub const KEY_KP_ADD: i32 = 334i32
+pub const KEY_LEFT_SHIFT: i32 = 340i32
+pub const KEY_LEFT_CONTROL: i32 = 341i32
+pub const KEY_LEFT_ALT: i32 = 342i32
+pub const KEY_RIGHT_SHIFT: i32 = 344i32
+pub const KEY_RIGHT_ALT: i32 = 346i32
+
+// Convenience constructors
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color { Color { r, g, b, a } }
+pub fn rgb(r: u8, g: u8, b: u8) -> Color { Color { r, g, b, a: 255u8 } }
+pub fn vec2(x: f32, y: f32) -> Vector2 { Vector2 { x, y } }
+pub fn rect(x: f32, y: f32, width: f32, height: f32) -> Rectangle { Rectangle { x, y, width, height } }
+
+pub fn empty_texture() -> Texture2D {
+    Texture2D { id: 0u32, width: 0i32, height: 0i32, mipmaps: 0i32, format: 0i32 }
+}
+
+pub fn empty_sound() -> Sound {
+    Sound {
+        stream: AudioStream {
+            buffer: std.ffi.MutPtr.null<u8>(),
+            processor: std.ffi.MutPtr.null<u8>(),
+            sample_rate: 0u32,
+            sample_size: 0u32,
+            channels: 0u32,
+        },
+        frame_count: 0u32,
+    }
+}
+
+pub fn empty_font() -> Font {
+    Font {
+        base_size: 0i32,
+        glyph_count: 0i32,
+        glyph_padding: 0i32,
+        texture: empty_texture(),
+        recs: std.ffi.MutPtr.null<u8>(),
+        glyphs: std.ffi.MutPtr.null<u8>(),
+    }
+}
+
+// Convert Blood str into a NUL-terminated byte buffer for C APIs
+pub fn cbytes(s: str) -> Vec<u8> {
+    let n = s.len()
+    let out = Vec.with_capacity<u8>(n + 1)
+    for i in 0..n {
+        out.push(s.byte(i))
+    }
+    out.push(0u8)
+    out
+}
+
+pub fn point_in_rect(p: Vector2, r: Rectangle) -> bool {
+    p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
+}
+
+pub fn point_in_circle(p: Vector2, c: Vector2, radius: f32) -> bool {
+    let dx = p.x - c.x
+    let dy = p.y - c.y
+    dx * dx + dy * dy <= radius * radius
+}
+
+pub fn color_alpha(c: Color, alpha: f32) -> Color {
+    let a = std.f32.clamp(alpha, 0.0, 1.0)
+    Color { r: c.r, g: c.g, b: c.b, a: (a * 255.0).to_u8() }
+}
+
+extern service Raylib {
+    fn set_config_flags(flags: u32) -> () = "SetConfigFlags"
+    fn init_window(w: i32, h: i32, @ptr title: [u8]) -> () = "InitWindow"
+    fn close_window() -> () = "CloseWindow"
+    fn window_should_close() -> bool = "WindowShouldClose"
+    fn set_target_fps(fps: i32) -> () = "SetTargetFPS"
+    fn get_screen_width() -> i32 = "GetScreenWidth"
+    fn get_screen_height() -> i32 = "GetScreenHeight"
+    fn set_window_size(w: i32, h: i32) -> () = "SetWindowSize"
+    fn get_frame_time() -> f32 = "GetFrameTime"
+    fn get_time() -> f64 = "GetTime"
+    fn take_screenshot(@ptr path: [u8]) -> () = "TakeScreenshot"
+
+    fn begin_drawing() -> () = "BeginDrawing"
+    fn end_drawing() -> () = "EndDrawing"
+    fn clear_background(move color: Color) -> () = "ClearBackground"
+    fn begin_mode_2d(move cam: Camera2D) -> () = "BeginMode2D"
+    fn end_mode_2d() -> () = "EndMode2D"
+
+    fn is_mouse_button_pressed(btn: i32) -> bool = "IsMouseButtonPressed"
+    fn is_mouse_button_down(btn: i32) -> bool = "IsMouseButtonDown"
+    fn is_mouse_button_released(btn: i32) -> bool = "IsMouseButtonReleased"
+    fn get_mouse_wheel_move() -> f32 = "GetMouseWheelMove"
+    fn get_mouse_position() -> Vector2 = "GetMousePosition"
+    fn is_key_pressed(key: i32) -> bool = "IsKeyPressed"
+    fn is_key_down(key: i32) -> bool = "IsKeyDown"
+
+    fn draw_line(x1: i32, y1: i32, x2: i32, y2: i32, move c: Color) -> () = "DrawLine"
+    fn draw_line_ex(move a: Vector2, move b: Vector2, thick: f32, move c: Color) -> () = "DrawLineEx"
+    fn draw_circle(cx: i32, cy: i32, r: f32, move c: Color) -> () = "DrawCircle"
+    fn draw_circle_v(move center: Vector2, r: f32, move c: Color) -> () = "DrawCircleV"
+    fn draw_circle_sector(move center: Vector2, r: f32, start_ang: f32, end_ang: f32, segs: i32, move c: Color) -> () = "DrawCircleSector"
+    fn draw_circle_lines(cx: i32, cy: i32, r: f32, move c: Color) -> () = "DrawCircleLines"
+    fn draw_circle_lines_v(move center: Vector2, r: f32, move c: Color) -> () = "DrawCircleLinesV"
+    fn draw_ellipse(cx: i32, cy: i32, rx: f32, ry: f32, move c: Color) -> () = "DrawEllipse"
+    fn draw_ellipse_lines(cx: i32, cy: i32, rx: f32, ry: f32, move c: Color) -> () = "DrawEllipseLines"
+    fn draw_ring(move center: Vector2, inner_r: f32, outer_r: f32, start_ang: f32, end_ang: f32, segs: i32, move c: Color) -> () = "DrawRing"
+    fn draw_rectangle(x: i32, y: i32, w: i32, h: i32, move c: Color) -> () = "DrawRectangle"
+    fn draw_rectangle_rec(move r: Rectangle, move c: Color) -> () = "DrawRectangleRec"
+    fn draw_rectangle_lines_ex(move r: Rectangle, thick: f32, move c: Color) -> () = "DrawRectangleLinesEx"
+    fn draw_rectangle_gradient_h(x: i32, y: i32, w: i32, h: i32, move c1: Color, move c2: Color) -> () = "DrawRectangleGradientH"
+    fn draw_rectangle_rounded(move r: Rectangle, roundness: f32, segs: i32, move c: Color) -> () = "DrawRectangleRounded"
+    fn draw_rectangle_rounded_lines_ex(move r: Rectangle, roundness: f32, segs: i32, thick: f32, move c: Color) -> () = "DrawRectangleRoundedLinesEx"
+    fn draw_triangle(move v1: Vector2, move v2: Vector2, move v3: Vector2, move c: Color) -> () = "DrawTriangle"
+
+    fn file_exists(@ptr path: [u8]) -> bool = "FileExists"
+    fn load_image(@ptr path: [u8]) -> Image = "LoadImage"
+    fn unload_image(move img: Image) -> () = "UnloadImage"
+    fn gen_image_color(w: i32, h: i32, move c: Color) -> Image = "GenImageColor"
+    fn load_image_colors(move img: Image) -> std.ffi.MutPtr<Color> = "LoadImageColors"
+    fn unload_image_colors(pixels: std.ffi.MutPtr<Color>) -> () = "UnloadImageColors"
+
+    fn load_texture_from_image(move img: Image) -> Texture2D = "LoadTextureFromImage"
+    fn unload_texture(move tex: Texture2D) -> () = "UnloadTexture"
+    fn update_texture_colors(move tex: Texture2D, @ptr pixels: [Color]) -> () = "UpdateTexture"
+    fn set_texture_filter(move tex: Texture2D, filter: i32) -> () = "SetTextureFilter"
+    fn draw_texture(move tex: Texture2D, x: i32, y: i32, move tint: Color) -> () = "DrawTexture"
+    fn draw_texture_ex(move tex: Texture2D, move pos: Vector2, rot: f32, scale: f32, move tint: Color) -> () = "DrawTextureEx"
+    fn draw_texture_pro(move tex: Texture2D, move src: Rectangle, move dst: Rectangle, move origin: Vector2, rot: f32, move tint: Color) -> () = "DrawTexturePro"
+
+    fn load_font_ex(@ptr path: [u8], font_size: i32, codepoints: Option<std.ffi.Ptr<i32>>, count: i32) -> Font = "LoadFontEx"
+    fn unload_font(move font: Font) -> () = "UnloadFont"
+    fn draw_text_ex(move font: Font, @ptr text: [u8], move pos: Vector2, size: f32, spacing: f32, move tint: Color) -> () = "DrawTextEx"
+    fn measure_text_ex(move font: Font, @ptr text: [u8], size: f32, spacing: f32) -> Vector2 = "MeasureTextEx"
+    fn get_font_default() -> Font = "GetFontDefault"
+
+    fn init_audio_device() -> () = "InitAudioDevice"
+    fn close_audio_device() -> () = "CloseAudioDevice"
+    fn is_audio_device_ready() -> bool = "IsAudioDeviceReady"
+    fn unload_sound(move s: Sound) -> () = "UnloadSound"
+    fn play_sound(move s: Sound) -> () = "PlaySound"
+    fn set_sound_volume(move s: Sound, vol: f32) -> () = "SetSoundVolume"
+    fn set_sound_pitch(move s: Sound, pitch: f32) -> () = "SetSoundPitch"
+}
+
+extern service Platform {
+    fn is_web() -> i32 = "pw_is_web"
+    fn get_inner_w() -> i32 = "pw_get_inner_w"
+    fn get_inner_h() -> i32 = "pw_get_inner_h"
+    fn get_dpr() -> f32 = "pw_get_dpr"
+    fn get_mouse_x() -> f32 = "pw_get_mouse_x"
+    fn get_mouse_y() -> f32 = "pw_get_mouse_y"
+    fn set_canvas_css(w: i32, h: i32) -> () = "pw_set_canvas_css"
+    fn yield_frame() -> () = "pw_yield_frame"
+    fn time_seed() -> u64 = "pw_time_seed"
+    fn load_sound_pcm(@ptr pcm: [i16], frames: u32, sample_rate: u32) -> Sound = "pw_load_sound_pcm"
+}
+
+pub fn draw_text(font: Font, text: str, x: f32, y: f32, size: f32, spacing: f32, color: Color) needs { Raylib } {
+    let bytes = cbytes(text)
+    Raylib.draw_text_ex(move font, bytes, move vec2(x, y), size, spacing, move color)
+}
+
+pub fn measure_text(font: Font, text: str, size: f32, spacing: f32) -> Vector2 needs { Raylib } {
+    let bytes = cbytes(text)
+    Raylib.measure_text_ex(move font, bytes, size, spacing)
+}
