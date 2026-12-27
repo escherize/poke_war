@@ -4,6 +4,21 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(PLATFORM_WEB)
+#include <emscripten/emscripten.h>
+#endif
+
+Vector2 ui_get_mouse(void) {
+#if defined(PLATFORM_WEB)
+    float mx = (float)EM_ASM_DOUBLE({ return window.__pwMouseX; });
+    float my = (float)EM_ASM_DOUBLE({ return window.__pwMouseY; });
+    if (mx > -500.0f && my > -500.0f) return (Vector2){mx, my};
+    return (Vector2){-1000.0f, -1000.0f};
+#else
+    return GetMousePosition();
+#endif
+}
+
 static void draw_floating_card(Rectangle r, float roundness, Color fill, Color border) {
     Rectangle s1 = {r.x, r.y + 4, r.width, r.height};
     Rectangle s2 = {r.x, r.y + 2, r.width, r.height};
@@ -130,18 +145,13 @@ void ui_init(UiState *ui, const char *font_dir) {
     snprintf(p_bold,  sizeof(p_bold),  "%s/Nunito-ExtraBold.ttf", font_dir);
     snprintf(p_title, sizeof(p_title), "%s/Bungee-Regular.ttf", font_dir);
 
-    ui->font_ui    = FileExists(p_ui)    ? LoadFontEx(p_ui,    32, NULL, 0) : GetFontDefault();
-    ui->font_bold  = FileExists(p_bold)  ? LoadFontEx(p_bold,  32, NULL, 0) : GetFontDefault();
-    ui->font_title = FileExists(p_title) ? LoadFontEx(p_title, 48, NULL, 0) : GetFontDefault();
+    ui->font_ui    = FileExists(p_ui)    ? LoadFontEx(p_ui,    48, NULL, 0) : GetFontDefault();
+    ui->font_bold  = FileExists(p_bold)  ? LoadFontEx(p_bold,  48, NULL, 0) : GetFontDefault();
+    ui->font_title = FileExists(p_title) ? LoadFontEx(p_title, 64, NULL, 0) : GetFontDefault();
 
-    if (ui->font_ui.texture.id > 0) {
-        GenTextureMipmaps(&ui->font_ui.texture);
-        SetTextureFilter(ui->font_ui.texture, TEXTURE_FILTER_TRILINEAR);
-    }
-    if (ui->font_bold.texture.id > 0) {
-        GenTextureMipmaps(&ui->font_bold.texture);
-        SetTextureFilter(ui->font_bold.texture, TEXTURE_FILTER_TRILINEAR);
-    }
+    // Pure BILINEAR (NO WebGL1 GRAY_ALPHA mipmaps which fade thin text on web!)
+    if (ui->font_ui.texture.id > 0)    SetTextureFilter(ui->font_ui.texture, TEXTURE_FILTER_BILINEAR);
+    if (ui->font_bold.texture.id > 0)  SetTextureFilter(ui->font_bold.texture, TEXTURE_FILTER_BILINEAR);
     if (ui->font_title.texture.id > 0) SetTextureFilter(ui->font_title.texture, TEXTURE_FILTER_BILINEAR);
     ui->fonts_loaded = true;
 }
@@ -263,7 +273,7 @@ void ui_update_and_handle(UiState *ui, BattleSim *sim) {
     if (ui->brush_radius < 12.0f) ui->brush_radius = 12.0f;
     if (ui->brush_radius > 160.0f) ui->brush_radius = 160.0f;
 
-    Vector2 mp = GetMousePosition();
+    Vector2 mp = ui_get_mouse();
     int vw = sim->view_w, vh = sim->view_h;
     ui->mouse_over_ui = false;
     ui->hovered_tab = -1;
@@ -437,7 +447,7 @@ static void draw_type_chart_modal(const UiState *ui, int vw, int vh) {
     float ch = 22.0f;
 
     // Detect mouse hover row & col for instant crosshair tracing!
-    Vector2 mp = GetMousePosition();
+    Vector2 mp = ui_get_mouse();
     int hov_r = -1, hov_c = -1;
     if (mp.x >= gx && mp.x < gx + TYPE_COUNT * cell && mp.y >= gy && mp.y < gy + TYPE_COUNT * ch) {
         hov_c = (int)((mp.x - gx) / cell);
@@ -680,7 +690,7 @@ static void draw_victory_modal(const UiState *ui, const BattleSim *sim, int vw, 
 
 void ui_draw(const UiState *ui, const BattleSim *sim) {
     int vw = sim->view_w, vh = sim->view_h;
-    Vector2 mp = GetMousePosition();
+    Vector2 mp = ui_get_mouse();
 
     // Paint Brush Cursor Ring on canvas (scales cleanly with Tactical Zoom!)
     if (!ui->hide_cursor && !ui->mouse_over_ui && !ui->show_type_chart && !sim->tb_victory_open &&
@@ -705,11 +715,11 @@ void ui_draw(const UiState *ui, const BattleSim *sim) {
 
     if (ui->ui_hidden) return;
 
-    // Gentle empty-canvas prompt (vanishes the instant you draw!)
+    // Gentle empty-canvas prompt (clean ASCII dividers, crisp contrast — vanishes the instant you draw!)
     if (sim->unit_count == 0 && sim->terrain.prop_count == 0) {
-        const char *hint = "Drag to paint  •  Right-drag erase  •  Space fight  •  Z tactical zoom  •  H +1,000 Swarm Surge";
-        Vector2 hsz = MeasureTextEx(ui->font_ui, hint, 14.5f, 0.3f);
-        DrawTextEx(ui->font_ui, hint, (Vector2){(vw - hsz.x) * 0.5f, vh * 0.47f}, 14.5f, 0.3f, (Color){142, 148, 164, 255});
+        const char *hint = "Drag to paint  |  Right-drag to erase  |  Space to fight  |  Z zoom  |  H +1,000 Swarm Surge";
+        Vector2 hsz = MeasureTextEx(ui->font_ui, hint, 15.0f, 0.3f);
+        DrawTextEx(ui->font_ui, hint, (Vector2){(vw - hsz.x) * 0.5f, vh * 0.47f}, 15.0f, 0.3f, (Color){118, 126, 142, 255});
     }
 
     // ==================== 1. TOP-LEFT BRAND MARK + LIVE SWARM TELEMETRY ====================
@@ -884,7 +894,7 @@ void ui_draw(const UiState *ui, const BattleSim *sim) {
         }
         const char *tn = palette_tab_name((PaletteTab)i);
         Vector2 tsz_v = MeasureTextEx(is_act ? ui->font_bold : ui->font_ui, tn, 14.5f, 0.3f);
-        Color tc = is_act ? (Color){32, 36, 46, 255} : (Color){106, 114, 130, 255};
+        Color tc = is_act ? (Color){28, 32, 42, 255} : (Color){92, 100, 116, 255};
         DrawTextEx(is_act ? ui->font_bold : ui->font_ui, tn,
                    (Vector2){tab_rects[i].x + (tab_rects[i].width - tsz_v.x) * 0.5f,
                              tab_rects[i].y + (tab_rects[i].height - tsz_v.y) * 0.5f + 0.5f},

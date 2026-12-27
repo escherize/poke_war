@@ -18,10 +18,50 @@ static bool g_dragging = false;
 static bool g_panning = false;
 static Vector2 g_last_paint_world = {0};
 static Vector2 g_last_pan_screen = {0};
+static float g_dpr = 1.0f;
+#if defined(PLATFORM_WEB)
+static int g_phys_w = 0;
+static int g_phys_h = 0;
+#endif
 
 static bool g_capture_mode = false;
 static int g_capture_step = 0;
 static const char *g_capture_dir = NULL;
+
+static void sync_viewport_and_dpr(void) {
+#if defined(PLATFORM_WEB)
+    int css_w = EM_ASM_INT({ return Math.max(320, window.innerWidth | 0); });
+    int css_h = EM_ASM_INT({ return Math.max(240, window.innerHeight | 0); });
+    float dpr = (float)EM_ASM_DOUBLE({ return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2); });
+    int phys_w = (int)roundf((float)css_w * dpr);
+    int phys_h = (int)roundf((float)css_h * dpr);
+    if (phys_w != g_phys_w || phys_h != g_phys_h || css_w != g_sim.view_w || css_h != g_sim.view_h) {
+        if (phys_w != g_phys_w || phys_h != g_phys_h) {
+            SetWindowSize(phys_w, phys_h);
+            g_phys_w = phys_w;
+            g_phys_h = phys_h;
+        }
+        EM_ASM({
+            var c = document.getElementById('canvas');
+            if (c) {
+                c.style.width = $0 + 'px';
+                c.style.height = $1 + 'px';
+            }
+        }, css_w, css_h);
+    }
+    g_dpr = dpr;
+    if (css_w != g_sim.view_w || css_h != g_sim.view_h) {
+        sim_resize(&g_sim, css_w, css_h);
+    }
+#else
+    g_dpr = 1.0f;
+    int cur_w = GetScreenWidth();
+    int cur_h = GetScreenHeight();
+    if (cur_w != g_sim.view_w || cur_h != g_sim.view_h) {
+        sim_resize(&g_sim, cur_w, cur_h);
+    }
+#endif
+}
 
 static void paint_at_world(Vector2 wpos, bool right_drag) {
     float world_r = g_ui.brush_radius / fmaxf(g_sim.cam_zoom, 0.35f);
@@ -124,11 +164,7 @@ static void setup_showcase_scene(BattleSim *sim, UiState *ui) {
 }
 
 static void update_and_draw_frame(void) {
-    int cur_w = GetScreenWidth();
-    int cur_h = GetScreenHeight();
-    if (cur_w != g_sim.view_w || cur_h != g_sim.view_h) {
-        sim_resize(&g_sim, cur_w, cur_h);
-    }
+    sync_viewport_and_dpr();
 
     if (g_capture_mode) {
         g_ui.hide_cursor = true;
@@ -193,7 +229,7 @@ static void update_and_draw_frame(void) {
     } else {
         ui_update_and_handle(&g_ui, &g_sim);
 
-        Vector2 mp = GetMousePosition();
+        Vector2 mp = ui_get_mouse();
         Vector2 wmp = sim_screen_to_world(&g_sim, mp);
 
         // Middle-mouse drag camera panning!
@@ -241,16 +277,27 @@ static void update_and_draw_frame(void) {
     ClearBackground((Color){252, 252, 250, 255});
 
     Camera2D cam = sim_get_camera(&g_sim);
+    cam.offset.x *= g_dpr;
+    cam.offset.y *= g_dpr;
+    cam.zoom *= g_dpr;
     if (g_sim.screen_shake > 0.1f && !g_sim.paused) {
-        cam.offset.x += ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake;
-        cam.offset.y += ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake;
+        cam.offset.x += ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake * g_dpr;
+        cam.offset.y += ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake * g_dpr;
     }
 
     BeginMode2D(cam);
     sim_render(&g_sim, g_ui.font_bold);
     EndMode2D();
 
-    ui_draw(&g_ui, &g_sim);
+    if (g_dpr > 1.01f) {
+        Camera2D ui_cam = {0};
+        ui_cam.zoom = g_dpr;
+        BeginMode2D(ui_cam);
+        ui_draw(&g_ui, &g_sim);
+        EndMode2D();
+    } else {
+        ui_draw(&g_ui, &g_sim);
+    }
     EndDrawing();
 }
 
@@ -259,6 +306,16 @@ int main(int argc, char **argv) {
 
     int win_w = 1440;
     int win_h = 900;
+    int init_w = win_w;
+    int init_h = win_h;
+
+#if defined(PLATFORM_WEB)
+    win_w = EM_ASM_INT({ return Math.max(320, window.innerWidth | 0); });
+    win_h = EM_ASM_INT({ return Math.max(240, window.innerHeight | 0); });
+    g_dpr = (float)EM_ASM_DOUBLE({ return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2); });
+    init_w = (int)roundf((float)win_w * g_dpr);
+    init_h = (int)roundf((float)win_h * g_dpr);
+#endif
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
@@ -268,16 +325,36 @@ int main(int argc, char **argv) {
         }
     }
 
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-    InitWindow(win_w, win_h, "POKE WAR — FireRed Battle Draw");
+#if defined(PLATFORM_WEB)
+    // On Web, we manage Retina DPR & window resizing explicitly in sync_viewport_and_dpr().
+    // Leaving FLAG_WINDOW_RESIZABLE / FLAG_WINDOW_HIGHDPI off avoids rcore_web.c overriding
+    // SetupViewport() or halving CORE.Window.screen.width to a 1x quadrant.
+    SetConfigFlags(FLAG_MSAA_4X_HINT);
+    InitWindow(init_w, init_h, "POKE WAR — FireRed Battle Draw");
+    g_phys_w = init_w;
+    g_phys_h = init_h;
+#else
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI);
+    InitWindow(init_w, init_h, "POKE WAR — FireRed Battle Draw");
+#endif
     SetTargetFPS(60);
+
+#if defined(PLATFORM_WEB)
+    EM_ASM({
+        var c = document.getElementById('canvas');
+        if (c) {
+            c.style.width = $0 + 'px';
+            c.style.height = $1 + 'px';
+        }
+    }, win_w, win_h);
+#endif
 
     if (!g_capture_mode) {
         audio_init();
     }
 
     species_load_sprites("assets/sprites");
-    sim_init(&g_sim, GetScreenWidth(), GetScreenHeight());
+    sim_init(&g_sim, win_w, win_h);
     ui_init(&g_ui, "assets/fonts");
 
 #if defined(PLATFORM_WEB)

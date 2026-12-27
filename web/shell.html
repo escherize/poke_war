@@ -18,6 +18,9 @@
     }
     #canvas {
       display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
       width: 100vw;
       height: 100vh;
       outline: none;
@@ -64,24 +67,26 @@
 
   <script>
     var canvas = document.getElementById('canvas');
-    function resizeCanvas() {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-    }
-    resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
 
-    // Focus canvas & unlock WebAudio gracefully on first user interaction
-    function unlockAudio() {
-      canvas.focus();
-      if (window.AudioContext || window.webkitAudioContext) {
-        if (typeof Module !== 'undefined' && Module.SDL2 && Module.SDL2.audioContext) {
-          Module.SDL2.audioContext.resume();
-        }
-      }
+    // Exact CSS-pixel pointer tracking (0.00px drift on any Retina DPR, browser zoom, or resize!)
+    window.__pwMouseX = -1000;
+    window.__pwMouseY = -1000;
+    function updatePointer(clientX, clientY) {
+      var r = canvas.getBoundingClientRect();
+      window.__pwMouseX = clientX - r.left;
+      window.__pwMouseY = clientY - r.top;
     }
-    window.addEventListener('pointerdown', unlockAudio);
-    window.addEventListener('keydown', unlockAudio, { once: true });
+    window.addEventListener('pointermove', function(e) { updatePointer(e.clientX, e.clientY); }, true);
+    window.addEventListener('pointerdown', function(e) {
+      updatePointer(e.clientX, e.clientY);
+      canvas.focus();
+      if (typeof Module !== 'undefined' && Module.SDL2 && Module.SDL2.audioContext) {
+        Module.SDL2.audioContext.resume();
+      }
+    }, true);
+    window.addEventListener('mousemove', function(e) { updatePointer(e.clientX, e.clientY); }, true);
+    window.addEventListener('mousedown', function(e) { updatePointer(e.clientX, e.clientY); }, true);
+    window.addEventListener('keydown', function() { canvas.focus(); }, { once: true });
 
     var Module = {
       canvas: canvas,
@@ -90,7 +95,6 @@
       onRuntimeInitialized: function() {
         var el = document.getElementById('loading');
         if (el) el.classList.add('hidden');
-        resizeCanvas();
         canvas.focus();
       }
     };

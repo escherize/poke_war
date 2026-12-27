@@ -33,6 +33,7 @@ typedef struct {
 
 void ui_init(UiState *ui, const char *font_dir);
 void ui_unload(UiState *ui);
+Vector2 ui_get_mouse(void);
 void ui_update_and_handle(UiState *ui, BattleSim *sim);
 void ui_draw(const UiState *ui, const BattleSim *sim);
 

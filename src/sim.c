@@ -59,8 +59,11 @@ Camera2D sim_get_camera(const BattleSim *sim) {
 }
 
 Vector2 sim_screen_to_world(const BattleSim *sim, Vector2 screen_pos) {
-    Camera2D cam = sim_get_camera(sim);
-    return GetScreenToWorld2D(screen_pos, cam);
+    float z = fmaxf(sim->cam_zoom, 0.1f);
+    return (Vector2){
+        (screen_pos.x - sim->view_w * 0.5f) / z + sim->cam_x,
+        (screen_pos.y - sim->view_h * 0.5f) / z + sim->cam_y
+    };
 }
 
 void sim_set_zoom(BattleSim *sim, float new_zoom) {

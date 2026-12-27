@@ -3,7 +3,7 @@ RAYLIB_NATIVE := build/raylib_native/libraylib.a
 RAYLIB_WEB := build/raylib_web/libraylib.a
 
 SRCS := src/types.c src/species.c src/terrain.c src/audio.c src/sim.c src/ui.c src/main.c
-CFLAGS := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -I$(RAYLIB_INC) -Isrc
+CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -I$(RAYLIB_INC) -Isrc
 
 .PHONY: all native web clean
 
