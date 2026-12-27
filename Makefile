@@ -13,7 +13,7 @@ native: build/poke_war
 
 build/poke_war: $(SRCS) src/*.h $(RAYLIB_NATIVE)
 	@mkdir -p build
-	clang $(CFLAGS) $(SRCS) $(RAYLIB_NATIVE) \
+	clang $(CFLAGS) -pthread $(SRCS) $(RAYLIB_NATIVE) \
 		-framework CoreVideo -framework IOKit -framework Cocoa -framework GLUT -framework OpenGL \
 		-lm -o build/poke_war
 
@@ -26,7 +26,7 @@ web/index.html: $(SRCS) src/*.h $(RAYLIB_WEB) web/shell.html
 		-s USE_GLFW=3 \
 		-s ASYNCIFY \
 		-s ALLOW_MEMORY_GROWTH=1 \
-		-s INITIAL_MEMORY=67108864 \
+		-s INITIAL_MEMORY=134217728 \
 		-s TOTAL_STACK=8388608 \
 		-s EXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8,HEAP32,HEAP16 \
 		--preload-file assets@/assets \

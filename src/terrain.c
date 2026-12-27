@@ -810,21 +810,14 @@ void terrain_init(TerrainWorld *tw, int view_w, int view_h) {
 }
 
 void terrain_resize(TerrainWorld *tw, int view_w, int view_h) {
-    tw->view_w = view_w;
-    tw->view_h = view_h;
-    int sw = (view_w + SURF_PX_SCALE - 1) / SURF_PX_SCALE;
-    int sh = (view_h + SURF_PX_SCALE - 1) / SURF_PX_SCALE;
-    if (sw > SURF_W) sw = SURF_W;
-    if (sh > SURF_H) sh = SURF_H;
-    tw->surf_w = sw;
-    tw->surf_h = sh;
-
-    int gw = (view_w + BURN_CELL - 1) / BURN_CELL;
-    int gh = (view_h + BURN_CELL - 1) / BURN_CELL;
-    if (gw > MAX_BURN_W) gw = MAX_BURN_W;
-    if (gh > MAX_BURN_H) gh = MAX_BURN_H;
-    tw->grid_w = gw;
-    tw->grid_h = gh;
+    (void)view_w;
+    (void)view_h;
+    tw->view_w = WORLD_W;
+    tw->view_h = WORLD_H;
+    tw->surf_w = SURF_W;
+    tw->surf_h = SURF_H;
+    tw->grid_w = MAX_BURN_W;
+    tw->grid_h = MAX_BURN_H;
 }
 
 void terrain_clear(TerrainWorld *tw) {
@@ -1007,7 +1000,7 @@ void terrain_paint(TerrainWorld *tw, TerrainTool tool, float wx, float wy, float
     if (tool == TERRAIN_TOOL_BERRY) { pt = PROP_BERRY; spacing = 34.0f; }
     if (tool == TERRAIN_TOOL_TRAP)  { pt = PROP_TRAP;  spacing = 28.0f; }
 
-    int attempts = (brush_radius > 34.0f) ? 5 : 1;
+    int attempts = (brush_radius > 70.0f) ? 14 : ((brush_radius > 34.0f) ? 5 : 1);
     for (int a = 0; a < attempts; a++) {
         float px = wx, py = wy;
         if (a > 0 || brush_radius > 28.0f) {
@@ -1016,7 +1009,7 @@ void terrain_paint(TerrainWorld *tw, TerrainTool tool, float wx, float wy, float
             px = wx + cosf(ang) * dist;
             py = wy + sinf(ang) * dist;
         }
-        if (px < 22 || py < 60 || px > tw->view_w - 22 || py > tw->view_h - 24) continue;
+        if (px < 24 || py < 24 || px > WORLD_W - 24 || py > WORLD_H - 24) continue;
         SurfaceType s = terrain_surface_at(tw, px, py);
         if ((pt == PROP_TREE || pt == PROP_BERRY) && (s == SURF_WATER || s == SURF_LAVA)) continue;
         if (!prop_overlaps(tw, px, py, spacing)) {

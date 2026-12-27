@@ -4,15 +4,19 @@
 #include "raylib.h"
 #include <stdbool.h>
 
-// Continuous 2px-GBA pixel-art surface field (1 terrain px = 2x2 screen px at 1440x900)
-#define SURF_PX_SCALE 2
-#define SURF_W 768
-#define SURF_H 512
-#define BURN_CELL 24
+// Expanded Kanto Battlefield (3072x1920) for massive Heckswarm-scale battles & Tactical Zoom!
+#define WORLD_W 3072
+#define WORLD_H 1920
+
+// Continuous 3px-GBA pixel-art surface field covering the entire 3072x1920 arena
+#define SURF_PX_SCALE 3
+#define SURF_W 1024
+#define SURF_H 640
+#define BURN_CELL 32
 #define MAX_BURN_W 96
-#define MAX_BURN_H 64
-#define MAX_PROPS 512
-#define MAX_GRASS_TUFTS 1800
+#define MAX_BURN_H 60
+#define MAX_PROPS 1024
+#define MAX_GRASS_TUFTS 3600
 
 typedef enum {
     TERRAIN_TOOL_WALL = 0,

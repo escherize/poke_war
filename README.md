@@ -15,6 +15,10 @@ A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/batt
   - **Berry Bushes**: Injured Pokémon detour to eat Oran/Sitrus berries for HP + XP!
   - **Boulders & Voltorb Mines**: Smashable rock cover and chain-detonating Pokéball traps!
 - **Team Battle Mode & Victory Stats**: Split-arena Red Team vs Blue Team mode with a live stepped `UNITS STANDING` chart and species breakdown Victory Modal.
+- **Heckswarm-Scale Non-Deterministic Engine (up to 16,384 simultaneous Pokémon):**
+  - Compact swap-remove unit pool + O(1) linked-list Spatial Hash (`grid_head` / `grid_next`, zero bucket caps) + Causal Macro Sectors (`SECTOR_FLOW` vs `SECTOR_ACTIVE` combat escalation) + O(N) linear counting-bucket Y-sort + multi-core native stepping (`pthreads`).
+  - **Domino Bowling Knockback Physics (`STATE_LAUNCHED`):** Heavy FireRed attacks & explosions launch Pokémon tumbling backward into crowds behind them, transferring velocity and dealing chain domino crush damage!
+  - **Expanded `3072×1920` Battlefield with Tactical Zoom (`Z`) & `+1,000` Swarm Surge (`H`).**
 - **Procedural GBA Chiptune SFX**: Synthesized retro sound effects with zero external audio files.
 
 ## Controls
@@ -22,8 +26,11 @@ A real-time Pokémon FireRed sandbox battle simulator inspired by [neal.fun/batt
 |---|---|
 | **Left-click / drag** | Paint Pokémon or terrain |
 | **Right-click / drag** (or `E`) | Erase |
-| **Scroll wheel** (or `[` / `]`) | Resize brush |
+| **Scroll wheel** (or `[` / `]`) | Resize brush (`Alt + Scroll` to zoom) |
 | **Space** | Play / Pause (or Start Team Battle) |
+| **Z** (or `Z` button) | Toggle Tactical Satellite Zoom (`100% ↔ 48%`) |
+| **H** | Unleash **+1,000 Pokémon Swarm Surge** |
+| **WASD / Arrows / Middle-drag** | Pan camera across the `3072×1920` battlefield (`0` resets view) |
 | **C** | Clear battlefield |
 | **T** | Open / close Gen-III Type Chart |
 | **M** | Mute / unmute audio |

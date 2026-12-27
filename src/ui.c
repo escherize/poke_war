@@ -216,17 +216,52 @@ void ui_update_and_handle(UiState *ui, BattleSim *sim) {
         ui->show_type_chart = !ui->show_type_chart;
         audio_play(SFX_UI_CLICK, 0.05f);
     }
+    if (IsKeyPressed(KEY_Z)) {
+        // Heckswarm-style Tactical Zoom toggle (1.0x <-> 0.48x Satellite Battle View!)
+        sim_set_zoom(sim, (sim->target_zoom > 0.72f) ? 0.48f : 1.0f);
+        audio_play(SFX_UI_CLICK, 0.05f);
+    }
+    if (IsKeyPressed(KEY_H)) {
+        // Heckswarm Swarm Surge: instant +1,000 Pokemon Mega-Clash!
+        sim_swarm_surge(sim, 1000);
+    }
+    if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) {
+        sim_set_zoom(sim, sim->target_zoom * 1.18f);
+    }
+    if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) {
+        sim_set_zoom(sim, sim->target_zoom * 0.85f);
+    }
+    if (IsKeyPressed(KEY_ZERO)) {
+        sim_reset_camera(sim);
+    }
     if (IsKeyPressed(KEY_ESCAPE)) {
         if (sim->tb_victory_open) sim->tb_victory_open = false;
         else if (ui->show_type_chart) ui->show_type_chart = false;
     }
 
+    // Smooth WASD / Arrow camera pan across the 3072x1920 Kanto battlefield
+    float pan_spd = (540.0f / fmaxf(sim->cam_zoom, 0.35f)) * dt;
+    float pan_x = 0.0f, pan_y = 0.0f;
+    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT))  pan_x -= pan_spd;
+    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) pan_x += pan_spd;
+    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP))    pan_y -= pan_spd;
+    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN))  pan_y += pan_spd;
+    if (pan_x != 0.0f || pan_y != 0.0f) {
+        sim_pan_camera(sim, pan_x, pan_y);
+    }
+
     float wheel = GetMouseWheelMove();
-    if (wheel != 0.0f) ui->brush_radius += wheel * 5.0f;
-    if (IsKeyPressed(KEY_RIGHT_BRACKET)) ui->brush_radius += 8.0f;
-    if (IsKeyPressed(KEY_LEFT_BRACKET))  ui->brush_radius -= 8.0f;
+    if (wheel != 0.0f) {
+        if (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT) || IsKeyDown(KEY_LEFT_CONTROL)) {
+            sim_set_zoom(sim, sim->target_zoom * (1.0f + wheel * 0.12f));
+        } else {
+            ui->brush_radius += wheel * 6.0f;
+        }
+    }
+    if (IsKeyPressed(KEY_RIGHT_BRACKET)) ui->brush_radius += 12.0f;
+    if (IsKeyPressed(KEY_LEFT_BRACKET))  ui->brush_radius -= 12.0f;
     if (ui->brush_radius < 12.0f) ui->brush_radius = 12.0f;
-    if (ui->brush_radius > 96.0f) ui->brush_radius = 96.0f;
+    if (ui->brush_radius > 160.0f) ui->brush_radius = 160.0f;
 
     Vector2 mp = GetMousePosition();
     int vw = sim->view_w, vh = sim->view_h;
@@ -356,6 +391,16 @@ void ui_update_and_handle(UiState *ui, BattleSim *sim) {
         }
     }
 
+    Vector2 zoom_btn = {(float)vw - 252.0f, (float)vh - 40.0f};
+    if (CheckCollisionPointCircle(mp, zoom_btn, 19.0f)) {
+        ui->mouse_over_ui = true;
+        ui->hovered_btn = 5;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            sim_set_zoom(sim, (sim->target_zoom > 0.72f) ? 0.48f : 1.0f);
+            audio_play(SFX_UI_CLICK, 0.05f);
+        }
+    }
+
     // 4. Bottom-Left Roster Card collision guard
     if (sim->roster_len > 0) {
         int rows = sim->roster_len > 8 ? 8 : sim->roster_len;
@@ -479,8 +524,8 @@ static void draw_team_card(const UiState *ui, const BattleSim *sim, Rectangle r,
 
     // Current living counts per species for this team
     int cur[MAX_SPECIES] = {0};
-    for (int i = 0; i < MAX_UNITS; i++) {
-        if (!sim->units[i].active || sim->units[i].fainting) continue;
+    for (int i = 0; i < sim->unit_count; i++) {
+        if (sim->units[i].fainting) continue;
         if (sim->units[i].team == team) cur[sim->units[i].species_id]++;
     }
 
@@ -622,11 +667,11 @@ static void draw_victory_modal(const UiState *ui, const BattleSim *sim, int vw, 
     draw_team_card(ui, sim, red_card,  TEAM_RED,  red_wins);
     draw_team_card(ui, sim, blue_card, TEAM_BLUE, !red_wins);
 
-    // Subtle MVP XP Veteran footer
+    // Subtle MVP XP Veteran & Domino Bowling footer
     if (sim->tb_mvp_species >= 0 && sim->tb_mvp_species < MAX_SPECIES) {
-        char mvp[96];
-        snprintf(mvp, sizeof(mvp), "Battle MVP: %s (Lv. %d Veteran)   |   Total KOs: %d",
-                 SPECIES[sim->tb_mvp_species].name, sim->tb_mvp_level, sim->total_ko);
+        char mvp[128];
+        snprintf(mvp, sizeof(mvp), "Battle MVP: %s (Lv.%d)  |  Total KOs: %d  |  Domino KOs: %d",
+                 SPECIES[sim->tb_mvp_species].name, sim->tb_mvp_level, sim->total_ko, sim->bowling_kills);
         Vector2 msz = MeasureTextEx(ui->font_ui, mvp, 12.5f, 0.3f);
         DrawTextEx(ui->font_ui, mvp, (Vector2){modal.x + (modal.width - msz.x) * 0.5f, modal.y + modal.height - 26.0f},
                    12.5f, 0.3f, (Color){114, 122, 138, 255});
@@ -637,9 +682,10 @@ void ui_draw(const UiState *ui, const BattleSim *sim) {
     int vw = sim->view_w, vh = sim->view_h;
     Vector2 mp = GetMousePosition();
 
-    // Paint Brush Cursor Ring on canvas
+    // Paint Brush Cursor Ring on canvas (scales cleanly with Tactical Zoom!)
     if (!ui->hide_cursor && !ui->mouse_over_ui && !ui->show_type_chart && !sim->tb_victory_open &&
         (mp.x > 2.0f || mp.y > 2.0f)) {
+        Vector2 wmp = sim_screen_to_world(sim, mp);
         Color cursor_col;
         if (ui->eraser_mode || IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             cursor_col = (Color){226, 76, 68, 200};
@@ -647,29 +693,47 @@ void ui_draw(const UiState *ui, const BattleSim *sim) {
             cursor_col = terrain_tool_accent(ui->selected_terrain);
             cursor_col.a = 200;
         } else if (sim->team_battle) {
-            cursor_col = (mp.x < vw * 0.5f) ? (Color){236, 64, 58, 215} : (Color){44, 118, 240, 215};
+            cursor_col = (wmp.x < WORLD_W * 0.5f) ? (Color){236, 64, 58, 215} : (Color){44, 118, 240, 215};
         } else {
             cursor_col = SPECIES[ui->selected_species].accent;
             cursor_col.a = 195;
         }
-        DrawRing(mp, ui->brush_radius - 1.9f, ui->brush_radius, 0, 360, 40, cursor_col);
-        DrawCircleV(mp, ui->brush_radius, (Color){cursor_col.r, cursor_col.g, cursor_col.b, 14});
+        float screen_r = ui->brush_radius;
+        DrawRing(mp, screen_r - 1.9f, screen_r, 0, 360, 40, cursor_col);
+        DrawCircleV(mp, screen_r, (Color){cursor_col.r, cursor_col.g, cursor_col.b, 14});
     }
 
     if (ui->ui_hidden) return;
 
     // Gentle empty-canvas prompt (vanishes the instant you draw!)
     if (sim->unit_count == 0 && sim->terrain.prop_count == 0) {
-        const char *hint = "Click & drag to paint Pokemon or terrain  •  Right-drag to erase  •  Scroll to resize  •  Space to fight";
+        const char *hint = "Drag to paint  •  Right-drag erase  •  Space fight  •  Z tactical zoom  •  H +1,000 Swarm Surge";
         Vector2 hsz = MeasureTextEx(ui->font_ui, hint, 14.5f, 0.3f);
-        DrawTextEx(ui->font_ui, hint, (Vector2){(vw - hsz.x) * 0.5f, vh * 0.47f}, 14.5f, 0.3f, (Color){164, 170, 184, 255});
+        DrawTextEx(ui->font_ui, hint, (Vector2){(vw - hsz.x) * 0.5f, vh * 0.47f}, 14.5f, 0.3f, (Color){142, 148, 164, 255});
     }
 
-    // ==================== 1. TOP-LEFT BRAND MARK (BOLD PLAYFUL FIRERED WORDMARK) ====================
+    // ==================== 1. TOP-LEFT BRAND MARK + LIVE SWARM TELEMETRY ====================
     DrawTextEx(ui->font_title, "FIRERED", (Vector2){24.0f, 18.0f}, 26.0f, 1.2f, (Color){28, 30, 38, 255});
-    // Subtle crimson accent bar under FIRERED
     DrawRectangleRounded((Rectangle){25.0f, 47.0f, 34.0f, 3.0f}, 0.9f, 4, (Color){236, 68, 54, 255});
     DrawTextEx(ui->font_bold, "KANTO", (Vector2){66.0f, 42.5f}, 11.5f, 1.4f, (Color){132, 138, 152, 255});
+
+    // Subtle Heckswarm-style live telemetry pill when in large battles or zoomed out!
+    if (sim->unit_count >= 120 || sim->bowling_kills > 0 || sim->cam_zoom < 0.85f) {
+        char tbuf[96];
+        snprintf(tbuf, sizeof(tbuf), "%d MONS  |  DOMINO: %d  |  ZOOM %.0f%%",
+                 sim->unit_count, sim->bowling_kills, sim->cam_zoom * 100.0f);
+        Vector2 tsz_m = MeasureTextEx(ui->font_bold, tbuf, 11.5f, 0.4f);
+        Rectangle pill_t = {24.0f, 60.0f, tsz_m.x + 20.0f, 22.0f};
+        draw_floating_card(pill_t, 0.9f, WHITE, (Color){228, 232, 240, 255});
+        DrawTextEx(ui->font_bold, tbuf, (Vector2){pill_t.x + 10.0f, pill_t.y + 4.5f}, 11.5f, 0.4f, (Color){62, 68, 84, 255});
+    }
+
+    // Subtle screen-space RED TEAM / BLUE TEAM headers in Team Battle mode
+    if (sim->team_battle) {
+        float mid_s = vw * 0.5f;
+        DrawTextEx(ui->font_bold, "RED TEAM",  (Vector2){mid_s * 0.5f - 36.0f, 98.0f}, 13.0f, 1.4f, (Color){224, 62, 56, 175});
+        DrawTextEx(ui->font_bold, "BLUE TEAM", (Vector2){mid_s + mid_s * 0.5f - 40.0f, 98.0f}, 13.0f, 1.4f, (Color){46, 116, 232, 175});
+    }
 
     // ==================== 2. TOP-CENTER CHUNKY "POKÉ WAR" LOGO & FULL-PILL BADGE ====================
     const char *title = "POKE WAR";
@@ -940,7 +1004,22 @@ void ui_draw(const UiState *ui, const BattleSim *sim) {
         }
     }
 
-    // ==================== 7. BOTTOM-RIGHT "2x" TYPE CHART BTN & TEAM BATTLE TOGGLE ====================
+    // ==================== 7. BOTTOM-RIGHT ZOOM, "2x" TYPE CHART & TEAM BATTLE TOGGLE ====================
+    Vector2 zoom_btn = {(float)vw - 252.0f, (float)vh - 40.0f};
+    bool zoomed_out = (sim->target_zoom < 0.72f);
+    draw_floating_circle_btn(zoom_btn, 19.0f, zoomed_out, ui->hovered_btn == 5);
+    const char *zlbl = zoomed_out ? "1x" : "Z";
+    Vector2 zsz = MeasureTextEx(ui->font_bold, zlbl, 14.0f, 0.2f);
+    DrawTextEx(ui->font_bold, zlbl, (Vector2){zoom_btn.x - zsz.x * 0.5f, zoom_btn.y - zsz.y * 0.5f}, 14.0f, 0.2f,
+               zoomed_out ? (Color){44, 114, 232, 255} : (Color){74, 82, 98, 255});
+    if (ui->hovered_btn == 5) {
+        const char *ztip = "Tactical Zoom (Z) / Surge (H)";
+        Vector2 zts = MeasureTextEx(ui->font_ui, ztip, 12.0f, 0.3f);
+        Rectangle zr = {zoom_btn.x - zts.x * 0.5f - 8, zoom_btn.y - 45, zts.x + 16, 22};
+        DrawRectangleRounded(zr, 0.4f, 6, (Color){32, 36, 44, 230});
+        DrawTextEx(ui->font_ui, ztip, (Vector2){zr.x + 8, zr.y + 4}, 12.0f, 0.3f, WHITE);
+    }
+
     Vector2 chart_btn = {(float)vw - 208.0f, (float)vh - 40.0f};
     draw_floating_circle_btn(chart_btn, 19.0f, ui->show_type_chart, ui->hovered_btn == 4);
     Vector2 c2x = MeasureTextEx(ui->font_bold, "2x", 14.5f, 0.2f);

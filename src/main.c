@@ -15,119 +15,106 @@
 static BattleSim g_sim;
 static UiState g_ui;
 static bool g_dragging = false;
-static Vector2 g_last_paint_pos = {0};
+static bool g_panning = false;
+static Vector2 g_last_paint_world = {0};
+static Vector2 g_last_pan_screen = {0};
 
-// Optional automated verification / visual capture mode (native only)
 static bool g_capture_mode = false;
 static int g_capture_step = 0;
 static const char *g_capture_dir = NULL;
 
-static void paint_at(Vector2 pos, bool right_drag) {
+static void paint_at_world(Vector2 wpos, bool right_drag) {
+    float world_r = g_ui.brush_radius / fmaxf(g_sim.cam_zoom, 0.35f);
     if (right_drag || g_ui.eraser_mode) {
-        sim_erase(&g_sim, pos.x, pos.y, g_ui.brush_radius);
+        sim_erase(&g_sim, wpos.x, wpos.y, world_r);
     } else if (g_ui.active_tab == TAB_TERRAIN) {
-        terrain_paint(&g_sim.terrain, g_ui.selected_terrain, pos.x, pos.y, g_ui.brush_radius);
+        terrain_paint(&g_sim.terrain, g_ui.selected_terrain, wpos.x, wpos.y, world_r);
         audio_play(SFX_PLACE, 0.10f);
     } else {
-        sim_paint_units(&g_sim, g_ui.selected_species, pos.x, pos.y, g_ui.brush_radius);
+        sim_paint_units(&g_sim, g_ui.selected_species, wpos.x, wpos.y, world_r);
     }
 }
 
 static void setup_showcase_scene(BattleSim *sim, UiState *ui) {
     sim_clear(sim);
+    sim_reset_camera(sim);
     sim->paused = true;
     sim->team_battle = false;
 
-    // 1. Paint a rich scenic Kanto pond with Viridian Oak Trees, Tall Grass, Boulders, Ice, Lava, Berries & Traps!
-    // Cerulean Water Pond (center-top)
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_WATER, 690, 250, 68);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_WATER, 745, 275, 58);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_WATER, 645, 285, 52);
+    // Offset around center of the expanded 3072x1920 Kanto arena so 1.0x view matches cleanly!
+    float ox = WORLD_W * 0.5f - 720.0f;
+    float oy = WORLD_H * 0.5f - 450.0f;
 
-    // Viridian Tall Grass & Oak Tree Grove (left-bottom)
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_GRASS, 310, 560, 74);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_GRASS, 385, 590, 64);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  265, 515, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  325, 485, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  405, 520, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  295, 610, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_BERRY, 445, 565, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_BERRY, 775, 360, 16);
+    // 1. Scenic Kanto terrain
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_WATER, ox + 690, oy + 250, 68);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_WATER, ox + 745, oy + 275, 58);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_WATER, ox + 645, oy + 285, 52);
 
-    // Seafoam Ice Patch & Mt. Ember Lava Pool (right-top & center-bottom)
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_ICE,   980, 235, 56);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_ICE,  1045, 255, 48);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_LAVA,  820, 560, 54);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_LAVA,  875, 580, 44);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_GRASS, ox + 310, oy + 560, 74);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_GRASS, ox + 385, oy + 590, 64);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  ox + 265, oy + 515, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  ox + 325, oy + 485, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  ox + 405, oy + 520, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_TREE,  ox + 295, oy + 610, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_BERRY, ox + 445, oy + 565, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_BERRY, ox + 775, oy + 360, 16);
 
-    // Kanto Boulders & Voltorb Mines
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_WALL,  560, 380, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_WALL,  560, 422, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_WALL,  565, 464, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_TRAP,  650, 440, 16);
-    terrain_paint(&sim->terrain, TERRAIN_TOOL_TRAP,  695, 455, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_ICE,   ox + 980, oy + 235, 56);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_ICE,   ox + 1045,oy + 255, 48);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_LAVA,  ox + 820, oy + 560, 54);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_LAVA,  ox + 875, oy + 580, 44);
 
-    // 2. Paint organic staggered Kanto formations (hand-drawn clusters, NOT Excel grids!)
-    // Fire squad on left: Charmanders + Charizards
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_WALL,  ox + 560, oy + 380, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_WALL,  ox + 560, oy + 422, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_WALL,  ox + 565, oy + 464, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_TRAP,  ox + 650, oy + 440, 16);
+    terrain_paint(&sim->terrain, TERRAIN_TOOL_TRAP,  ox + 695, oy + 455, 16);
+
+    // 2. Organic staggered Kanto formations
     for (int i = 0; i < 16; i++) {
         float jx = ((float)(rand() % 21) - 10.0f);
         float jy = ((float)(rand() % 19) - 9.0f);
-        float x = 225.0f + (i % 4) * 36.0f + ((i / 4) & 1) * 14.0f + jx;
-        float y = 252.0f + (i / 4) * 38.0f + jy;
-        int idx = sim_spawn_unit(sim, 0, x, y, TEAM_NONE); // Charmander
+        int idx = sim_spawn_unit(sim, 0, ox + 225.0f + (i % 4) * 36.0f + ((i / 4) & 1) * 14.0f + jx,
+                                         oy + 252.0f + (i / 4) * 38.0f + jy, TEAM_NONE);
         if (idx >= 0) sim->units[idx].facing_x = 1.0f;
     }
-    sim_spawn_unit(sim, 1, 385, 305, TEAM_NONE); // Charizard
-    sim_spawn_unit(sim, 1, 365, 375, TEAM_NONE); // Charizard
+    sim_spawn_unit(sim, 1, ox + 385, oy + 305, TEAM_NONE);
+    sim_spawn_unit(sim, 1, ox + 365, oy + 375, TEAM_NONE);
 
-    // Water & Ice squad near pond: Squirtles + Blastoise + Lapras
     for (int i = 0; i < 12; i++) {
         float jx = ((float)(rand() % 19) - 9.0f);
         float jy = ((float)(rand() % 17) - 8.0f);
-        float x = 648.0f + (i % 4) * 36.0f + ((i / 4) & 1) * 12.0f + jx;
-        float y = 212.0f + (i / 4) * 35.0f + jy;
-        int idx = sim_spawn_unit(sim, 2, x, y, TEAM_NONE); // Squirtle
+        int idx = sim_spawn_unit(sim, 2, ox + 648.0f + (i % 4) * 36.0f + ((i / 4) & 1) * 12.0f + jx,
+                                         oy + 212.0f + (i / 4) * 35.0f + jy, TEAM_NONE);
         if (idx >= 0) sim->units[idx].facing_x = (i % 3 == 0) ? 1.0f : -1.0f;
     }
-    sim_spawn_unit(sim, 3, 768, 298, TEAM_NONE);  // Blastoise
-    sim_spawn_unit(sim, 18, 692, 276, TEAM_NONE); // Lapras in water!
+    sim_spawn_unit(sim, 3,  ox + 768, oy + 298, TEAM_NONE);
+    sim_spawn_unit(sim, 18, ox + 692, oy + 276, TEAM_NONE);
 
-    // Electric & Psychic squad on right: Pikachus + Alakazam + Mewtwo
     for (int i = 0; i < 12; i++) {
         float jx = ((float)(rand() % 21) - 10.0f);
         float jy = ((float)(rand() % 19) - 9.0f);
-        float x = 1005.0f + (i % 4) * 38.0f + ((i / 4) & 1) * 14.0f + jx;
-        float y = 392.0f + (i / 4) * 38.0f + jy;
-        int idx = sim_spawn_unit(sim, 6, x, y, TEAM_NONE); // Pikachu
+        int idx = sim_spawn_unit(sim, 6, ox + 1005.0f + (i % 4) * 38.0f + ((i / 4) & 1) * 14.0f + jx,
+                                         oy + 392.0f + (i / 4) * 38.0f + jy, TEAM_NONE);
         if (idx >= 0) sim->units[idx].facing_x = -1.0f;
     }
-    sim_spawn_unit(sim, 16, 1068, 255, TEAM_NONE); // Alakazam on Ice
-    sim_spawn_unit(sim, 27, 1142, 312, TEAM_NONE); // Mewtwo
-    sim_spawn_unit(sim, 17, 938,  498, TEAM_NONE); // Gengar
+    sim_spawn_unit(sim, 16, ox + 1068, oy + 255, TEAM_NONE);
+    sim_spawn_unit(sim, 27, ox + 1142, oy + 312, TEAM_NONE);
+    sim_spawn_unit(sim, 17, ox + 938,  oy + 498, TEAM_NONE);
 
-    // Grass & Fighting squad near Viridian grove: Bulbasaurs + Venusaur + Machamp
     for (int i = 0; i < 10; i++) {
         float jx = ((float)(rand() % 19) - 9.0f);
         float jy = ((float)(rand() % 17) - 8.0f);
-        float x = 432.0f + (i % 5) * 34.0f + ((i / 5) & 1) * 12.0f + jx;
-        float y = 548.0f + (i / 5) * 36.0f + jy;
-        int idx = sim_spawn_unit(sim, 4, x, y, TEAM_NONE); // Bulbasaur
+        int idx = sim_spawn_unit(sim, 4, ox + 432.0f + (i % 5) * 34.0f + ((i / 5) & 1) * 12.0f + jx,
+                                         oy + 548.0f + (i / 5) * 36.0f + jy, TEAM_NONE);
         if (idx >= 0) sim->units[idx].facing_x = 1.0f;
     }
-    sim_spawn_unit(sim, 5, 495, 515, TEAM_NONE);  // Venusaur
-    sim_spawn_unit(sim, 11, 740, 560, TEAM_NONE); // Machamp
+    sim_spawn_unit(sim, 5,  ox + 495, oy + 515, TEAM_NONE);
+    sim_spawn_unit(sim, 11, ox + 740, oy + 560, TEAM_NONE);
 
-    // Give a few veterans XP so we can verify XP stars & FireRed signature moves immediately!
-    for (int i = 0; i < MAX_UNITS; i++) {
-        if (!sim->units[i].active) continue;
-        if (i % 5 == 0) {
-            sim->units[i].xp = 95.0f;
-            sim->units[i].level = 3;
-        }
-        if (i % 13 == 0) {
-            sim->units[i].xp = 185.0f;
-            sim->units[i].level = 5;
-        }
+    for (int i = 0; i < sim->unit_count; i++) {
+        if (i % 5 == 0)  { sim->units[i].xp = 95.0f;  sim->units[i].level = 3; }
+        if (i % 13 == 0) { sim->units[i].xp = 185.0f; sim->units[i].level = 5; }
     }
 
     ui->active_tab = TAB_STARTERS;
@@ -143,7 +130,6 @@ static void update_and_draw_frame(void) {
         sim_resize(&g_sim, cur_w, cur_h);
     }
 
-    // Automated visual capture harness (renders crisp reference frames + back-to-back motion frames!)
     if (g_capture_mode) {
         g_ui.hide_cursor = true;
         char path[512];
@@ -154,103 +140,96 @@ static void update_and_draw_frame(void) {
         } else if (g_capture_step == 2) {
             snprintf(path, sizeof(path), "%s/01_paused_terrain_tab.png", g_capture_dir);
             TakeScreenshot(path);
-            g_ui.active_tab = TAB_STARTERS;
-            g_ui.hovered_slot = 1; // Show Charizard FireRed tooltip!
-        } else if (g_capture_step == 4) {
-            snprintf(path, sizeof(path), "%s/02_paused_tooltip.png", g_capture_dir);
-            TakeScreenshot(path);
-            g_ui.hovered_slot = -1;
-            g_sim.paused = false; // Unpause and let the FireRed war erupt!
-        } else if (g_capture_step >= 5 && g_capture_step <= 95) {
-            // Advance real simulation steps cleanly at 60Hz
+            g_sim.paused = false;
+        } else if (g_capture_step >= 3 && g_capture_step <= 45) {
             sim_update(&g_sim, 1.0f / 60.0f);
             if (g_capture_step == 35) {
-                snprintf(path, sizeof(path), "%s/03_battle_mid.png", g_capture_dir);
+                snprintf(path, sizeof(path), "%s/02_standard_battle.png", g_capture_dir);
                 TakeScreenshot(path);
             }
-            if (g_capture_step == 55) {
-                snprintf(path, sizeof(path), "%s/04_battle_frameA.png", g_capture_dir);
-                TakeScreenshot(path);
-            }
-            if (g_capture_step == 56) {
-                snprintf(path, sizeof(path), "%s/05_battle_frameB.png", g_capture_dir);
-                TakeScreenshot(path);
-            }
-            if (g_capture_step == 57) {
-                snprintf(path, sizeof(path), "%s/06_battle_frameC.png", g_capture_dir);
-                TakeScreenshot(path);
-            }
-            if (g_capture_step == 85) {
-                snprintf(path, sizeof(path), "%s/07_battle_intense.png", g_capture_dir);
-                TakeScreenshot(path);
-            }
-        } else if (g_capture_step == 96) {
-            // Capture Team Battle mode!
+        } else if (g_capture_step == 46) {
+            // HECKSWARM MEGA-SWARM STRESS TEST & VISUAL CAPTURE: 2,500+ Pokemon Domino Bowling Battle!
+            sim_clear(&g_sim);
             sim_set_team_battle(&g_sim, true);
             g_ui.team_toggle_anim = 1.0f;
-        } else if (g_capture_step == 98) {
-            snprintf(path, sizeof(path), "%s/08_team_battle.png", g_capture_dir);
-            TakeScreenshot(path);
-            g_ui.show_type_chart = true;
-        } else if (g_capture_step == 100) {
-            snprintf(path, sizeof(path), "%s/09_type_chart.png", g_capture_dir);
-            TakeScreenshot(path);
-            g_ui.show_type_chart = false;
-            // Also populate a realistic Team Battle Victory Modal showcase frame!
-            g_sim.tb_elapsed = 14.0f;
-            g_sim.tb_winner = TEAM_BLUE;
-            g_sim.tb_victory_open = true;
-            g_sim.tb_start_total_red = 18;
-            g_sim.tb_start_total_blue = 26;
-            memset(g_sim.tb_start_red, 0, sizeof(g_sim.tb_start_red));
-            memset(g_sim.tb_start_blue, 0, sizeof(g_sim.tb_start_blue));
-            g_sim.tb_start_red[0] = 16; g_sim.tb_start_red[1] = 2;
-            g_sim.tb_start_blue[2] = 12; g_sim.tb_start_blue[6] = 12; g_sim.tb_start_blue[3] = 1; g_sim.tb_start_blue[27] = 1;
-            const int hr[12] = {18, 18, 17, 16, 14, 12, 10, 8, 5, 3, 1, 0};
-            const int hb[12] = {26, 26, 25, 24, 22, 20, 19, 18, 16, 15, 14, 14};
-            g_sim.tb_hist_len = 12;
-            for (int k = 0; k < 12; k++) {
-                g_sim.tb_hist_t[k] = (float)k * (14.0f / 11.0f);
-                g_sim.tb_hist_red[k] = hr[k];
-                g_sim.tb_hist_blue[k] = hb[k];
+            // Paint central terrain features across the wide arena
+            terrain_paint(&g_sim.terrain, TERRAIN_TOOL_WATER, WORLD_W * 0.5f, WORLD_H * 0.5f - 280, 140);
+            terrain_paint(&g_sim.terrain, TERRAIN_TOOL_LAVA,  WORLD_W * 0.5f, WORLD_H * 0.5f + 290, 125);
+            terrain_paint(&g_sim.terrain, TERRAIN_TOOL_GRASS, WORLD_W * 0.5f - 480, WORLD_H * 0.5f + 160, 160);
+            terrain_paint(&g_sim.terrain, TERRAIN_TOOL_ICE,   WORLD_W * 0.5f + 480, WORLD_H * 0.5f - 180, 140);
+            for (int t = 0; t < 10; t++) {
+                terrain_paint(&g_sim.terrain, TERRAIN_TOOL_TREE, WORLD_W * 0.5f - 540 + (t % 5) * 65,
+                              WORLD_H * 0.5f + 120 + (t / 5) * 90, 16);
+                terrain_paint(&g_sim.terrain, TERRAIN_TOOL_TRAP, WORLD_W * 0.5f + ((t % 2) ? 45 : -45),
+                              WORLD_H * 0.5f - 150 + t * 34, 16);
             }
-            g_sim.total_red = 0;
-            g_sim.total_blue = 14;
-            g_sim.tb_mvp_species = 27; // Mewtwo
-            g_sim.tb_mvp_level = 6;
-            g_sim.total_ko = 30;
-        } else if (g_capture_step == 102) {
-            snprintf(path, sizeof(path), "%s/10_victory_modal.png", g_capture_dir);
-            TakeScreenshot(path);
-            g_capture_step = 9999;
+            sim_swarm_surge(&g_sim, 2400);
+            g_sim.cam_zoom = 0.50f;
+            g_sim.target_zoom = 0.50f;
+            sim_toggle_pause(&g_sim); // Start massive Team Battle!
+        } else if (g_capture_step >= 47 && g_capture_step <= 115) {
+            double t0 = GetTime();
+            sim_update(&g_sim, 1.0f / 60.0f);
+            double ms = (GetTime() - t0) * 1000.0;
+            if (g_capture_step == 90) {
+                printf("BENCHMARK: %d units | %d active sectors | %d workers | %.2f ms/step | Domino KOs: %d\n",
+                       g_sim.unit_count, g_sim.active_sectors, g_sim.worker_threads, ms, g_sim.bowling_kills);
+                snprintf(path, sizeof(path), "%s/03_heckswarm_2400_frameA.png", g_capture_dir);
+                TakeScreenshot(path);
+            }
+            if (g_capture_step == 91) {
+                snprintf(path, sizeof(path), "%s/04_heckswarm_2400_frameB.png", g_capture_dir);
+                TakeScreenshot(path);
+            }
+            if (g_capture_step == 112) {
+                printf("BENCHMARK_LATE: %d units | Domino KOs: %d | Total KOs: %d | %.2f ms/step\n",
+                       g_sim.unit_count, g_sim.bowling_kills, g_sim.total_ko, ms);
+                snprintf(path, sizeof(path), "%s/05_heckswarm_domino_clash.png", g_capture_dir);
+                TakeScreenshot(path);
+                g_capture_step = 9999;
+            }
         }
         g_capture_step++;
     } else {
-        // Normal interactive update
         ui_update_and_handle(&g_ui, &g_sim);
 
         Vector2 mp = GetMousePosition();
+        Vector2 wmp = sim_screen_to_world(&g_sim, mp);
+
+        // Middle-mouse drag camera panning!
+        if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
+            g_panning = true;
+            g_last_pan_screen = mp;
+        } else if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) && g_panning) {
+            float dx = (g_last_pan_screen.x - mp.x) / fmaxf(g_sim.cam_zoom, 0.25f);
+            float dy = (g_last_pan_screen.y - mp.y) / fmaxf(g_sim.cam_zoom, 0.25f);
+            sim_pan_camera(&g_sim, dx, dy);
+            g_last_pan_screen = mp;
+        }
+        if (!IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) g_panning = false;
+
         bool ldown = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
         bool rdown = IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
 
         if ((IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) && !g_ui.mouse_over_ui) {
             g_dragging = true;
-            g_last_paint_pos = mp;
-            paint_at(mp, rdown);
+            g_last_paint_world = wmp;
+            paint_at_world(wmp, rdown);
         } else if ((ldown || rdown) && g_dragging && !g_ui.mouse_over_ui) {
-            float dx = mp.x - g_last_paint_pos.x;
-            float dy = mp.y - g_last_paint_pos.y;
+            float dx = wmp.x - g_last_paint_world.x;
+            float dy = wmp.y - g_last_paint_world.y;
             float dist = sqrtf(dx * dx + dy * dy);
-            float step = fmaxf(12.0f, g_ui.brush_radius * 0.45f);
+            float world_r = g_ui.brush_radius / fmaxf(g_sim.cam_zoom, 0.35f);
+            float step = fmaxf(12.0f, world_r * 0.45f);
             if (dist >= step) {
                 int steps = (int)(dist / step);
-                if (steps > 8) steps = 8;
+                if (steps > 10) steps = 10;
                 for (int s = 1; s <= steps; s++) {
                     float t = (float)s / (float)steps;
-                    Vector2 p = {g_last_paint_pos.x + dx * t, g_last_paint_pos.y + dy * t};
-                    paint_at(p, rdown);
+                    Vector2 p = {g_last_paint_world.x + dx * t, g_last_paint_world.y + dy * t};
+                    paint_at_world(p, rdown);
                 }
-                g_last_paint_pos = mp;
+                g_last_paint_world = wmp;
             }
         }
         if (!ldown && !rdown) g_dragging = false;
@@ -258,17 +237,13 @@ static void update_and_draw_frame(void) {
         sim_update(&g_sim, GetFrameTime());
     }
 
-    // ==================== RENDER FRAME ====================
     BeginDrawing();
-    // Ultra-clean Battle Draw bright warm-white sandbox paper canvas!
     ClearBackground((Color){252, 252, 250, 255});
 
-    // Subtle micro screen-shake camera transform on big FireRed impacts/explosions
-    Camera2D cam = {0};
-    cam.zoom = 1.0f;
+    Camera2D cam = sim_get_camera(&g_sim);
     if (g_sim.screen_shake > 0.1f && !g_sim.paused) {
-        cam.offset.x = ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake;
-        cam.offset.y = ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake;
+        cam.offset.x += ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake;
+        cam.offset.y += ((float)(rand() % 100) / 50.0f - 1.0f) * g_sim.screen_shake;
     }
 
     BeginMode2D(cam);
@@ -289,7 +264,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
             g_capture_mode = true;
             g_capture_dir = argv[++i];
-            srand(42); // Deterministic capture for clean A/B visual iteration!
+            srand(42);
         }
     }
 
@@ -304,12 +279,6 @@ int main(int argc, char **argv) {
     species_load_sprites("assets/sprites");
     sim_init(&g_sim, GetScreenWidth(), GetScreenHeight());
     ui_init(&g_ui, "assets/fonts");
-
-    // Pre-populate a small welcoming starter duel on first load?
-    // Wait: Battle Draw opens to a clean canvas OR a fun starter preview!
-    // Let's open to a crisp clean canvas (just like neil.fun/battle-draw) with a subtle gentle prompt
-    // ONLY when 0 units are placed: "Click & drag to paint Pokemon, then press Space or Play!"
-    // (Wait: let's add that subtle empty-canvas hint in ui.c if unit_count == 0 & prop_count == 0!)
 
 #if defined(PLATFORM_WEB)
     emscripten_set_main_loop(update_and_draw_frame, 0, 1);
